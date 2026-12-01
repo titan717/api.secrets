@@ -7,7 +7,7 @@ pnpm TypeScript monorepo for **Secrets**:
 | Path | What |
 | --- | --- |
 | `apps/api` | Fastify backend — auth, profiles, realtime messaging (WebSockets), Docks, attachments. Serves the web build in production. |
-| `apps/web` | React + Vite client — three-panel desktop, bottom-nav mobile, violet-on-black design system. |
+| `apps/web` | Legacy React + Vite client (violet-on-black). **Do not edit** — the new frontend lives in titan717/secrets and is hosted separately. |
 | `packages/shared` | Shared types: message envelope, REST routes, WS frames, AI and voice contracts. |
 
 Related repos: [docs.secrets](https://github.com/titan717/docs.secrets) · [ai.secrets](https://github.com/titan717/ai.secrets) · [voice.secretsapi](https://github.com/titan717/voice.secretsapi)
@@ -23,6 +23,9 @@ pnpm dev        # api on :8080, web on :5173
 No database needed for a first run: without `DATABASE_URL` the API uses embedded Postgres (PGlite) in `./data`. Without `REDIS_URL` WebSocket fan-out is in-process.
 
 ## Deploy (one click)
+
+Static web serving is opt-in: the API only serves `apps/web/dist` when the dist exists and `SERVE_WEB` is not `"0"`. With the new frontend hosted separately, leave `SERVE_WEB` unset or `0`.
+
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/titan717/api.secrets)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template?template=https://github.com/titan717/api.secrets)

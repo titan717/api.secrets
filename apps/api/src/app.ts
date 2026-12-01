@@ -78,7 +78,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(notificationRoutes);
 
   const webDist = findWebDist();
-  if (webDist) {
+  if (webDist && config.serveWeb !== "0") {
     app.log.info(`serving web client from ${webDist}`);
     await app.register(fastifyStatic, { root: webDist, prefix: "/", wildcard: false, index: ["index.html"] });
     app.setNotFoundHandler((req, reply) => {

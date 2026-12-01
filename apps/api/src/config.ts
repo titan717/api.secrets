@@ -19,5 +19,6 @@ export const config = {
   pgliteDir: env.PGLITE_DIR ?? path.resolve(process.cwd(), "data/pglite"),
   maxUploadBytes: 8 * 1024 * 1024,
   webDist: env.WEB_DIST ?? null,
+  serveWeb: env.SERVE_WEB,
   logLevel: env.LOG_LEVEL ?? (env.NODE_ENV === "production" ? "info" : "info"),
 };
