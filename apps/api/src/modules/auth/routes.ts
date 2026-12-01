@@ -1,9 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import type { Session } from "@secrets/shared";
 import { db } from "../../db/index.js";
-import { badRequest, conflict, unauthorized, uuid, str, notFound, iso } from "../../lib/http.js";
+import { badRequest, conflict, unauthorized, uuid, str, notFound, iso, forbidden } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
-import { USERNAME_RE, normalizeUsername, hashPassword, verifyPassword, signSession, requireAuth, bearer } from "./service.js";
+import { USERNAME_RE, normalizeUsername, hashPassword, verifyPassword, signSession, signService, requireAuth, bearer } from "./service.js";
 import { issueToken, consumeToken } from "./tokens.js";
 import { joinDefaultDocks } from "../docks/service.js";
 import { dropDevice } from "../realtime/bus.js";
@@ -169,6 +169,7 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.post("/v1/auth/change-password", { preHandler: requireAuth }, async (req) => {
+    if (req.auth.svc) throw forbidden("Service tokens cannot change passwords");
     const b = (req.body ?? {}) as any;
     if (typeof b.current_password !== "string") throw badRequest("current_password is required");
     const current = await db.one<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [req.auth.id]);
@@ -182,6 +183,12 @@ export async function authRoutes(app: FastifyInstance) {
     );
     for (const r of revoked) dropDevice(r.device_id, closeConn);
     return { ok: true as const };
+  });
+
+  app.post("/v1/auth/service-token", { preHandler: requireAuth }, async (req) => {
+    if (req.auth.svc) throw forbidden("Service tokens cannot mint service tokens");
+    const token = signService({ sub: req.auth.id, username: req.auth.username, did: req.auth.device_id });
+    return { token, expires_in: 600 };
   });
 
   // Extras: list / revoke device sessions.

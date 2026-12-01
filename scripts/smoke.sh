@@ -59,6 +59,15 @@ expect "delete wrong password 401" "$(code -X DELETE $B/v1/me -H 'content-type: 
 expect "delete account" "$(code -X DELETE $B/v1/me -H 'content-type: application/json' -H "authorization: Bearer $TD" -d '{"password":"password123"}')" "200"
 expect "deleted token rejected" "$(code $B/v1/me -H "authorization: Bearer $TD")" "401"
 # --- end task 5 ---
+# --- Task 7: service tokens ---
+SVC=$(curl -s -m 10 -X POST $B/v1/auth/service-token -H 'content-type: application/json' -H "authorization: Bearer $TA" -d '{}' | j 'd["token"]')
+[ -n "$SVC" ] && pass "service-token returns token" || fail "service-token returns token"
+expect "svc GET /v1/me" "$(curl -s -m 10 $B/v1/me -H "authorization: Bearer $SVC" | j 'd["id"]')" "$UA"
+expect "svc change-password 403" "$(code -X POST $B/v1/auth/change-password -H 'content-type: application/json' -H "authorization: Bearer $SVC" -d '{"current_password":"x","new_password":"y"}' )" "403"
+# service-token with svc token refuses
+expect "svc mints service-token 403" "$(code -X POST $B/v1/auth/service-token -H 'content-type: application/json' -H "authorization: Bearer $SVC" -d '{}')" "403"
+# --- end task 7 ---
+
 
 # --- Task 4: auth extras ---
 expect "auth session" "$(curl -s -m 10 $B/v1/auth/session -H "authorization: Bearer $TA" | j 'd["user"]["id"]')" "$UA"

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { db } from "../../db/index.js";
-import { badRequest, notFound, unauthorized, iso } from "../../lib/http.js";
+import { badRequest, notFound, unauthorized, iso, forbidden } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
 import { requireAuth, normalizeUsername, verifyPassword } from "../auth/service.js";
 import { onlineAmong, lastSeenOf, publish, profileAudience, dropDevice } from "../realtime/bus.js";
@@ -70,6 +70,7 @@ export async function userRoutes(app: FastifyInstance) {
   });
 
   app.delete("/v1/me", async (req) => {
+    if (req.auth.svc) throw forbidden("Service tokens cannot delete an account");
     const b = (req.body ?? {}) as any;
     if (typeof b.password !== "string") throw badRequest("password is required");
     const row = await db.one<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [req.auth.id]);
@@ -88,6 +89,7 @@ export async function userRoutes(app: FastifyInstance) {
   });
 
   app.post("/v1/me/export", async (req, reply) => {
+    if (req.auth.svc) throw forbidden("Service tokens cannot export data");
     const userRow = await db.one(`SELECT ${USER_COLS} FROM users u WHERE u.id = $1`, [req.auth.id]);
     const [conversations, messagesSent, docks, notes, tasks] = await Promise.all([
       db.query(

@@ -9,6 +9,21 @@ export interface AuthUser {
   id: string;
   username: string;
   device_id: string;
+  svc: boolean;
+}
+
+export interface SessionClaims {
+  sub: string;
+  username: string;
+  did: string;
+  svc?: boolean;
+}
+
+export function signService(c: { sub: string; username: string; did: string }): string {
+  return jwt.sign({ sub: c.sub, username: c.username, did: c.did, svc: true }, config.jwtSecret, {
+    algorithm: "HS256",
+    expiresIn: "600s",
+  });
 }
 
 declare module "fastify" {
@@ -52,7 +67,7 @@ export async function verifyToken(token: string | undefined | null): Promise<Aut
   );
   if (!s || s.revoked_at || s.user_id !== claims.sub) throw unauthorized("Session has been signed out");
   touch(claims.did);
-  return { id: s.user_id, username: s.username, device_id: claims.did };
+  return { id: s.user_id, username: s.username, device_id: claims.did, svc: !!claims.svc };
 }
 
 // Throttled last_seen updates (at most once per minute per device).
