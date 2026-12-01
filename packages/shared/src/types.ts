@@ -7,6 +7,12 @@ export interface User {
   about: string;
   avatar_url: string | null;
   accent: string | null;
+  /** Presence note (<= 80 chars). */
+  status?: string | null;
+  profile_visibility?: "public" | "contacts" | "private";
+  /** Owner-only. */
+  email?: string | null;
+  email_verified?: boolean;
   created_at: string;
 }
 
@@ -14,6 +20,8 @@ export interface Session {
   token: string;
   user: User;
   device_id: string;
+  /** Double-submit CSRF token; also set as a readable cookie. */
+  csrf_token?: string;
 }
 
 export type ConversationKind = "dm" | "group" | "channel";
@@ -80,6 +88,21 @@ export interface DockMember {
   user: User;
   role: DockRole;
   joined_at: string;
+}
+
+export type NotificationKind = "message" | "mention" | "reaction" | "invite" | "call" | "system";
+
+/** In-app notification row (mock API and api.secrets share this shape). */
+export interface NotificationItem {
+  id: ID;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  actor: User | null;
+  conversation_id: ID | null;
+  dock_id: ID | null;
+  read_at: string | null;
+  created_at: string;
 }
 
 export interface ApiError {

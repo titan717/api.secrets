@@ -9,7 +9,7 @@
  */
 import type { MessageEnvelope } from "./envelope";
 import type { FeatureServerFrame } from "./features";
-import type { Conversation, MessageView, ID, Dock, User } from "./types";
+import type { Conversation, MessageView, ID, Dock, User, NotificationItem } from "./types";
 
 export type ClientFrame =
   | { t: "pong" }
@@ -33,6 +33,8 @@ export type ServerFrame =
   | { t: "dock.upsert"; dock: Dock }
   | { t: "presence"; user_id: ID; online: boolean; last_seen?: string | null }
   | { t: "user.update"; user: User }
+  /** A new in-app notification (mention, message, call, invite...). Clients dedupe on id. */
+  | { t: "notification"; notification: NotificationItem }
   | { t: "error"; message: string; client_msg_id?: string }
   | FeatureServerFrame;
 
