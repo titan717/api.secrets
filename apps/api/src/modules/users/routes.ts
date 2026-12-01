@@ -1,9 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { db } from "../../db/index.js";
-import { badRequest, notFound } from "../../lib/http.js";
+import { badRequest, notFound, unauthorized, iso } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
-import { requireAuth, normalizeUsername } from "../auth/service.js";
-import { onlineAmong, lastSeenOf, publish, profileAudience } from "../realtime/bus.js";
+import { requireAuth, normalizeUsername, verifyPassword } from "../auth/service.js";
+import { onlineAmong, lastSeenOf, publish, profileAudience, dropDevice } from "../realtime/bus.js";
+import { closeConn } from "../realtime/ws.js";
 
 function optUrl(v: unknown, field: string): string | null | undefined {
   if (v === undefined) return undefined;
@@ -19,7 +20,7 @@ export async function userRoutes(app: FastifyInstance) {
   app.get("/v1/me", async (req) => {
     const row = await db.one(`SELECT ${USER_COLS} FROM users u WHERE u.id = $1`, [req.auth.id]);
     if (!row) throw notFound("User not found");
-    return userView(row);
+    return userView(row, true);
   });
 
   app.patch("/v1/me", async (req) => {
@@ -45,12 +46,20 @@ export async function userRoutes(app: FastifyInstance) {
       if (b.accent !== null && (typeof b.accent !== "string" || b.accent.length > 32)) throw badRequest("accent must be a short string or null");
       set("accent", b.accent || null);
     }
+    if (b.status !== undefined) {
+      if (b.status !== null && (typeof b.status !== "string" || b.status.length > 80)) throw badRequest("status must be at most 80 characters");
+      set("status", typeof b.status === "string" && b.status.trim() ? b.status.trim() : null);
+    }
+    if (b.profile_visibility !== undefined) {
+      if (!["public", "contacts", "private"].includes(b.profile_visibility)) throw badRequest("profile_visibility must be public, contacts or private");
+      set("profile_visibility", b.profile_visibility);
+    }
     if (sets.length) {
       vals.push(req.auth.id);
       await db.query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${vals.length}`, vals);
     }
     const row = await db.one(`SELECT ${USER_COLS} FROM users u WHERE u.id = $1`, [req.auth.id]);
-    const user = userView(row);
+    const user = userView(row, true);
     if (sets.length) {
       const id = req.auth.id;
       profileAudience(id)
@@ -58,6 +67,54 @@ export async function userRoutes(app: FastifyInstance) {
         .catch((err) => req.log.warn({ err }, "user.update fan-out failed"));
     }
     return user;
+  });
+
+  app.delete("/v1/me", async (req) => {
+    const b = (req.body ?? {}) as any;
+    if (typeof b.password !== "string") throw badRequest("password is required");
+    const row = await db.one<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [req.auth.id]);
+    if (!row || !(await verifyPassword(b.password, row.password_hash))) throw unauthorized("Wrong password");
+    await db.query(
+      `UPDATE users SET display_name = 'Deleted user', username = 'deleted_' || substr(id::text,1,8), password_hash = '!',
+         email = NULL, email_verified_at = NULL, avatar_url = NULL, about = '', status = NULL, deleted_at = now() WHERE id = $1`,
+      [req.auth.id],
+    );
+    const revoked = await db.query<{ device_id: string }>(
+      `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL RETURNING device_id`,
+      [req.auth.id],
+    );
+    for (const r of revoked) dropDevice(r.device_id, closeConn);
+    return { ok: true as const };
+  });
+
+  app.post("/v1/me/export", async (req, reply) => {
+    const userRow = await db.one(`SELECT ${USER_COLS} FROM users u WHERE u.id = $1`, [req.auth.id]);
+    const [conversations, messagesSent, docks, notes, tasks] = await Promise.all([
+      db.query(
+        `SELECT c.id, c.kind, c.title FROM conversations c JOIN conversation_members cm ON cm.conversation_id = c.id WHERE cm.user_id = $1 ORDER BY c.created_at ASC`,
+        [req.auth.id],
+      ),
+      db.query(
+        `SELECT id, conversation_id, ciphertext, created_at FROM messages WHERE sender_id = $1 ORDER BY created_at DESC LIMIT 5000`,
+        [req.auth.id],
+      ),
+      db.query(
+        `SELECT d.id, d.name, d.handle, dm.role FROM docks d JOIN dock_members dm ON dm.dock_id = d.id WHERE dm.user_id = $1 ORDER BY d.created_at ASC`,
+        [req.auth.id],
+      ),
+      db.query(`SELECT * FROM notes WHERE user_id = $1 ORDER BY created_at ASC`, [req.auth.id]),
+      db.query(`SELECT * FROM tasks WHERE user_id = $1 ORDER BY created_at ASC`, [req.auth.id]),
+    ]);
+    reply.header("content-disposition", 'attachment; filename="secrets-export.json"');
+    return {
+      exported_at: new Date().toISOString(),
+      user: userView(userRow, true),
+      conversations: conversations.map((c: any) => ({ id: c.id, kind: c.kind, title: c.title ?? null })),
+      messages_sent: messagesSent.map((m: any) => ({ id: m.id, conversation_id: m.conversation_id, ciphertext: m.ciphertext, created_at: iso(m.created_at) })),
+      docks: docks.map((d: any) => ({ id: d.id, name: d.name, handle: d.handle, role: d.role })),
+      notes,
+      tasks,
+    };
   });
 
   app.get("/v1/users/search", async (req) => {

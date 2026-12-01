@@ -22,4 +22,34 @@ M=$(post /v1/conversations/$CID/messages '{"ciphertext":"{\"text\":\"hi\"}","non
 expect "list messages" "$(curl -s -m 10 $B/v1/conversations/$CID/messages -H "authorization: Bearer $TA" | j 'len(d)')" "1"
 for p in moments/feed notes tasks vault presence; do expect "GET /v1/$p" "$(code $B/v1/$p -H "authorization: Bearer $TA")" "200"; done
 # --- add new checks below as each task lands ---
+# --- Task 5: profile ---
+expect "patch status" "$(curl -s -m 10 -X PATCH $B/v1/me -H 'content-type: application/json' -H "authorization: Bearer $TA" -d '{"status":"building secrets"}' | j 'd["status"]')" "building secrets"
+expect "get me status" "$(curl -s -m 10 $B/v1/me -H "authorization: Bearer $TA" | j 'd["status"]')" "building secrets"
+EX=$(curl -s -m 10 -X POST $B/v1/me/export -H "authorization: Bearer $TA")
+expect "export user id" "$(echo "$EX" | j 'd["user"]["id"]')" "$UA"
+DH=$(curl -s -m 10 -D - -o /dev/null -X POST $B/v1/me/export -H "authorization: Bearer $TA" | tr -d '\r' | grep -i '^content-disposition:')
+echo "$DH" | grep -qi 'attachment; filename="secrets-export.json"' && pass "export content-disposition" || fail "export content-disposition"
+DEL=$(post /v1/auth/signup "{\"username\":\"del$SUF\",\"password\":\"password123\"}"); TD=$(echo "$DEL" | j 'd["token"]')
+expect "delete wrong password 401" "$(code -X DELETE $B/v1/me -H 'content-type: application/json' -H "authorization: Bearer $TD" -d '{"password":"nope-nope"}')" "401"
+expect "delete account" "$(code -X DELETE $B/v1/me -H 'content-type: application/json' -H "authorization: Bearer $TD" -d '{"password":"password123"}')" "200"
+expect "deleted token rejected" "$(code $B/v1/me -H "authorization: Bearer $TD")" "401"
+# --- end task 5 ---
+
+# --- Task 4: auth extras ---
+expect "auth session" "$(curl -s -m 10 $B/v1/auth/session -H "authorization: Bearer $TA" | j 'd["user"]["id"]')" "$UA"
+expect "duplicate email 409" "$(code -X POST $B/v1/auth/signup -H 'content-type: application/json' -d "{\"username\":\"du$SUF\",\"email\":\"al$SUF@x.io\",\"password\":\"password123\"}")" "409"
+RV=$(post /v1/auth/resend-verification '{}' "$TA"); VT=$(echo "$RV" | j 'd.get("dev_token","")')
+[ -n "$VT" ] && pass "resend verification dev token" || fail "resend verification dev token"
+expect "verify email" "$(post /v1/auth/verify-email "{\"token\":\"$VT\"}" | j 'd["verified"]')" "True"
+expect "resend already verified" "$(post /v1/auth/resend-verification '{}' "$TA" | j 'd.get("already",False)')" "True"
+FP=$(post /v1/auth/forgot-password "{\"email\":\"al$SUF@x.io\"}"); RT=$(echo "$FP" | j 'd.get("dev_token","")')
+[ -n "$RT" ] && pass "forgot password dev token" || fail "forgot password dev token"
+expect "reset password" "$(post /v1/auth/reset-password "{\"token\":\"$RT\",\"password\":\"newpassword123\"}" | j 'd["revoked_all"]')" "True"
+expect "old password rejected" "$(code -X POST $B/v1/auth/login -H 'content-type: application/json' -d "{\"username\":\"al$SUF\",\"password\":\"password123\"}")" "401"
+TA=$(post /v1/auth/login "{\"username\":\"al$SUF\",\"password\":\"newpassword123\"}" | j 'd["token"]')
+[ -n "$TA" ] && pass "login new password" || fail "login new password"
+expect "change password" "$(post /v1/auth/change-password '{"current_password":"newpassword123","new_password":"password456"}' "$TA" | j 'd["ok"]')" "True"
+expect "login changed password" "$(code -X POST $B/v1/auth/login -H 'content-type: application/json' -d "{\"username\":\"al$SUF\",\"password\":\"password456\"}")" "200"
+# --- end task 4 ---
+
 echo; [ $FAILS -eq 0 ] && echo "ALL PASS" || { echo "$FAILS FAILED"; exit 1; }

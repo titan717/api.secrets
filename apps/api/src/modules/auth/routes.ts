@@ -3,7 +3,8 @@ import type { Session } from "@secrets/shared";
 import { db } from "../../db/index.js";
 import { badRequest, conflict, unauthorized, uuid, str, notFound, iso } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
-import { USERNAME_RE, normalizeUsername, hashPassword, verifyPassword, signSession, requireAuth } from "./service.js";
+import { USERNAME_RE, normalizeUsername, hashPassword, verifyPassword, signSession, requireAuth, bearer } from "./service.js";
+import { issueToken, consumeToken } from "./tokens.js";
 import { joinDefaultDocks } from "../docks/service.js";
 import { dropDevice } from "../realtime/bus.js";
 import { closeConn } from "../realtime/ws.js";
@@ -17,6 +18,31 @@ function validateUsername(raw: unknown): string {
   return u;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function validateEmail(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string") throw badRequest("email must be a string", "invalid_email");
+  const email = raw.trim().toLowerCase();
+  if (!email || email.length > 254 || !EMAIL_RE.test(email)) throw badRequest("That email address looks wrong", "invalid_email");
+  return email;
+}
+
+function validateBirthday(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw badRequest("birthday must be YYYY-MM-DD", "invalid_birthday");
+  const [y, m, d] = raw.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d)
+    throw badRequest("birthday must be a real date", "invalid_birthday");
+  const today = new Date();
+  if (dt.getTime() > Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()))
+    throw badRequest("birthday cannot be in the future", "invalid_birthday");
+  let age = today.getUTCFullYear() - y;
+  if (today.getUTCMonth() < m - 1 || (today.getUTCMonth() === m - 1 && today.getUTCDate() < d)) age--;
+  if (age < 13) throw badRequest("You must be at least 13 years old", "too_young");
+  return raw;
+}
+
 function validatePassword(raw: unknown): string {
   if (typeof raw !== "string") throw badRequest("password is required");
   if (raw.length < 8) throw badRequest("Password must be at least 8 characters", "weak_password");
@@ -28,7 +54,7 @@ async function createSession(userId: string, username: string, userAgent: string
   const device_id = uuid();
   await db.query(`INSERT INTO sessions (device_id, user_id, user_agent) VALUES ($1, $2, $3)`, [device_id, userId, userAgent?.slice(0, 300) ?? null]);
   const row = await db.one(`SELECT ${USER_COLS} FROM users u WHERE u.id = $1`, [userId]);
-  return { token: signSession({ sub: userId, username, did: device_id }), user: userView(row), device_id };
+  return { token: signSession({ sub: userId, username, did: device_id }), user: userView(row, true), device_id };
 }
 
 export async function authRoutes(app: FastifyInstance) {
@@ -38,12 +64,20 @@ export async function authRoutes(app: FastifyInstance) {
     const username = validateUsername(b.username);
     const password = validatePassword(b.password);
     const display_name = str(b.display_name, "display_name", { optional: true, max: 48 }) || username;
+    const email = validateEmail(b.email);
+    const birthday = validateBirthday(b.birthday);
+    if (email && (await db.one(`SELECT 1 FROM users WHERE lower(email) = $1`, [email]))) throw conflict("That email is already in use", "email_taken");
     const id = uuid();
     const hash = await hashPassword(password);
     try {
-      await db.query(`INSERT INTO users (id, username, password_hash, display_name) VALUES ($1, $2, $3, $4)`, [id, username, hash, display_name]);
+      await db.query(`INSERT INTO users (id, username, password_hash, display_name, email, birthday) VALUES ($1, $2, $3, $4, $5, $6)`, [
+        id, username, hash, display_name, email, birthday,
+      ]);
     } catch (e: any) {
-      if (e?.code === "23505" || /unique|duplicate/i.test(e?.message ?? "")) throw conflict("That username is taken", "username_taken");
+      if (e?.code === "23505" || /unique|duplicate/i.test(e?.message ?? "")) {
+        if (/email/i.test(e?.constraint ?? "") || /users_email_uq/i.test(e?.message ?? "")) throw conflict("That email is already in use", "email_taken");
+        throw conflict("That username is taken", "username_taken");
+      }
       throw e;
     }
     await joinDefaultDocks(id).catch((e) => req.log.warn({ err: e }, "auto-join failed"));
@@ -57,11 +91,11 @@ export async function authRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as any;
     if (typeof b.username !== "string" || typeof b.password !== "string") throw badRequest("username and password are required");
     const username = normalizeUsername(b.username);
-    const u = await db.one<{ id: string; password_hash: string; is_bot: boolean }>(
-      `SELECT id, password_hash, is_bot FROM users WHERE username = $1`,
+    const u = await db.one<{ id: string; password_hash: string; is_bot: boolean; deleted_at: Date | null }>(
+      `SELECT id, password_hash, is_bot, deleted_at FROM users WHERE username = $1`,
       [username],
     );
-    if (!u || u.is_bot || !(await verifyPassword(b.password, u.password_hash))) throw unauthorized("Wrong username or password");
+    if (!u || u.is_bot || u.deleted_at || !(await verifyPassword(b.password, u.password_hash))) throw unauthorized("Wrong username or password");
     return createSession(u.id, username, req.headers["user-agent"]);
   });
 
@@ -78,6 +112,76 @@ export async function authRoutes(app: FastifyInstance) {
     if (!USERNAME_RE.test(u)) return { available: false };
     const row = await db.one(`SELECT 1 FROM users WHERE username = $1`, [u]);
     return { available: !row };
+  });
+
+  app.get("/v1/auth/session", { preHandler: requireAuth }, async (req) => {
+    const row = await db.one(`SELECT ${USER_COLS} FROM users u WHERE u.id = $1`, [req.auth.id]);
+    if (!row) throw unauthorized("Session has been signed out");
+    return { user: userView(row, true), device_id: req.auth.device_id, token: bearer(req) };
+  });
+
+  app.post("/v1/auth/resend-verification", { preHandler: requireAuth }, async (req) => {
+    authLimit(`resend:${req.ip}`);
+    const row = await db.one<{ email: string | null; email_verified_at: Date | null }>(
+      `SELECT email, email_verified_at FROM users WHERE id = $1`,
+      [req.auth.id],
+    );
+    if (!row?.email) throw badRequest("Add an email address first", "no_email");
+    if (row.email_verified_at) return { ok: true as const, already: true };
+    const dev_token = await issueToken(req.auth.id, "verify", 60);
+    return { ok: true as const, ...(process.env.NODE_ENV !== "production" ? { dev_token } : {}) };
+  });
+
+  app.post("/v1/auth/verify-email", async (req) => {
+    const b = (req.body ?? {}) as any;
+    if (typeof b.token !== "string" || !b.token) throw badRequest("token is required");
+    const userId = await consumeToken(b.token, "verify");
+    await db.query(`UPDATE users SET email_verified_at = now() WHERE id = $1`, [userId]);
+    return { ok: true as const, verified: true as const };
+  });
+
+  app.post("/v1/auth/forgot-password", async (req) => {
+    authLimit(`forgot:${req.ip}`);
+    const b = (req.body ?? {}) as any;
+    const email = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
+    let dev_token: string | undefined;
+    if (email) {
+      const u = await db.one<{ id: string }>(`SELECT id FROM users WHERE lower(email) = $1 AND deleted_at IS NULL`, [email]);
+      if (u) dev_token = await issueToken(u.id, "reset", 30);
+    }
+    return { ok: true as const, ...(dev_token && process.env.NODE_ENV !== "production" ? { dev_token } : {}) };
+  });
+
+  app.post("/v1/auth/reset-password", async (req) => {
+    authLimit(`reset:${req.ip}`);
+    const b = (req.body ?? {}) as any;
+    if (typeof b.token !== "string" || !b.token) throw badRequest("token is required");
+    const password = validatePassword(b.password);
+    const userId = await consumeToken(b.token, "reset");
+    const hash = await hashPassword(password);
+    await db.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [hash, userId]);
+    const revoked = await db.query<{ device_id: string }>(
+      `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL RETURNING device_id`,
+      [userId],
+    );
+    for (const r of revoked) dropDevice(r.device_id, closeConn);
+    return { ok: true as const, revoked_all: true as const };
+  });
+
+  app.post("/v1/auth/change-password", { preHandler: requireAuth }, async (req) => {
+    const b = (req.body ?? {}) as any;
+    if (typeof b.current_password !== "string") throw badRequest("current_password is required");
+    const current = await db.one<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [req.auth.id]);
+    if (!current || !(await verifyPassword(b.current_password, current.password_hash))) throw unauthorized("Wrong password");
+    const newPassword = validatePassword(b.new_password);
+    const hash = await hashPassword(newPassword);
+    await db.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [hash, req.auth.id]);
+    const revoked = await db.query<{ device_id: string }>(
+      `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND device_id <> $2 AND revoked_at IS NULL RETURNING device_id`,
+      [req.auth.id, req.auth.device_id],
+    );
+    for (const r of revoked) dropDevice(r.device_id, closeConn);
+    return { ok: true as const };
   });
 
   // Extras: list / revoke device sessions.
