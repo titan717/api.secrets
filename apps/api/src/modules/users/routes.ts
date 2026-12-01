@@ -70,7 +70,7 @@ export async function userRoutes(app: FastifyInstance) {
        ORDER BY (u.username = $3) DESC, (u.username LIKE $4) DESC, u.username ASC LIMIT 20`,
       [req.auth.id, like, q, `${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`],
     );
-    return rows.map(userView);
+    return rows.map((r) => userView(r));
   });
 
   // Extra: presence snapshot for a set of users. ?ids=a,b,c
