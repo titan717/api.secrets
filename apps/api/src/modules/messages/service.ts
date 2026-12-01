@@ -3,6 +3,7 @@ import { db } from "../../db/index.js";
 import { badRequest, forbidden, notFound, uuid, isUuid, assertId } from "../../lib/http.js";
 import { MSG_COLS, messageViews, messageViewById } from "../../lib/views.js";
 import { publish, conversationAudience } from "../realtime/bus.js";
+import { notify } from "../notifications/service.js";
 import { access, memberIds } from "../conversations/service.js";
 import { sendLimit } from "../../lib/rate.js";
 
@@ -95,7 +96,32 @@ export async function sendMessage(
   // Sender's other devices get msg.new too; the sending device gets msg.ack.
   publish(audience.filter((u) => u !== senderId), { t: "msg.new", message });
   publish([senderId], { t: "msg.new", message }, deviceId);
+  await messageNotifications(a.conv.id, senderId, audience, body.text ?? "").catch(() => {});
   return { message, created: true };
+}
+
+
+/** Create in-app notifications for a new message (never includes message text). */
+async function messageNotifications(conversationId: string, senderId: string, audience: string[], text: string) {
+  const recipients = audience.filter((u) => u !== senderId);
+  if (!recipients.length) return;
+  const sender = await db.one<{ display_name: string }>(`SELECT display_name FROM users WHERE id = $1`, [senderId]);
+  const title = sender?.display_name ?? "Someone";
+  // Prototype: every recipient gets an in-app notification row + WS frame. Presence-based
+  // suppression (offline only) would make the WS smoke check impossible while a socket is open.
+  for (const uid of recipients) {
+    await notify({ userId: uid, kind: "message", title, body: "New message", actorId: senderId, conversationId }).catch(() => {});
+  }
+  if (!text.includes("@")) return;
+  const users = await db.query<{ id: string; username: string }>(
+    `SELECT id, username FROM users WHERE id = ANY($1::uuid[])`,
+    [recipients],
+  );
+  for (const u of users) {
+    const escaped = u.username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!new RegExp(`(^|[^\\w.])@${escaped}\\b`, "i").test(text)) continue;
+    await notify({ userId: u.id, kind: "mention", title, body: "mentioned you", actorId: senderId, conversationId }).catch(() => {});
+  }
 }
 
 /** Post a server-authored system message (e.g. "X joined"). */
@@ -155,7 +181,19 @@ export async function react(userId: string, messageId: unknown, emojiRaw: unknow
     await db.query(`DELETE FROM reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3`, [row.id, userId, emoji]);
   }
   await db.query(`UPDATE messages SET updated_at = now() WHERE id = $1`, [row.id]);
-  return broadcastUpdate(row.id);
+  const view = await broadcastUpdate(row.id);
+  if (on && row.sender_id !== userId) {
+    const actor = await db.one<{ display_name: string }>(`SELECT display_name FROM users WHERE id = $1`, [userId]);
+    await notify({
+      userId: row.sender_id,
+      kind: "reaction",
+      title: actor?.display_name ?? "Someone",
+      body: `reacted ${emoji}`,
+      actorId: userId,
+      conversationId: row.conversation_id,
+    }).catch(() => {});
+  }
+  return view;
 }
 
 export async function editMessage(userId: string, messageId: unknown, input: { ciphertext: unknown; nonce: unknown }): Promise<MessageView> {

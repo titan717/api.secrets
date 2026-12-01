@@ -6,6 +6,7 @@ import { requireAuth } from "../auth/service.js";
 import { publish, conversationAudience } from "../realtime/bus.js";
 import { access, memberIds, pushConversation } from "./service.js";
 import { markRead } from "../messages/service.js";
+import { notify } from "../notifications/service.js";
 
 const MAX_GROUP = 256;
 
@@ -123,6 +124,9 @@ export async function conversationRoutes(app: FastifyInstance) {
     for (const u of toAdd)
       await db.query(`INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [a.conv.id, u]);
     if (toAdd.length) await pushConversation(a.conv.id, [...current, ...toAdd].filter((u) => u !== req.auth.id));
+    const title = a.conv.title ?? "a group";
+    for (const u of toAdd)
+      await notify({ userId: u, kind: "invite", title, body: "added you to a group", actorId: req.auth.id, conversationId: a.conv.id }).catch(() => {});
     return conversationView(a.conv.id, req.auth.id);
   });
 

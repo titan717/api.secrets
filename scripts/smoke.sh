@@ -22,6 +22,31 @@ M=$(post /v1/conversations/$CID/messages '{"ciphertext":"{\"text\":\"hi\"}","non
 expect "list messages" "$(curl -s -m 10 $B/v1/conversations/$CID/messages -H "authorization: Bearer $TA" | j 'len(d)')" "1"
 for p in moments/feed notes tasks vault presence; do expect "GET /v1/$p" "$(code $B/v1/$p -H "authorization: Bearer $TA")" "200"; done
 # --- add new checks below as each task lands ---
+# --- Task 6: notifications ---
+N=$(post /v1/auth/signup "{\"username\":\"no$SUF\",\"password\":\"password123\"}"); TN=$(echo "$N" | j 'd["token"]'); UN=$(echo "$N" | j 'd["user"]["id"]')
+expect "new user 0 unread" "$(curl -s -m 10 $B/v1/notifications/unread-count -H "authorization: Bearer $TN" | j 'd["count"]')" "0"
+CDN=$(post /v1/conversations/dm "{\"user_id\":\"$UN\"}" "$TA"); CIDN=$(echo "$CDN" | j 'd["id"]')
+post /v1/conversations/$CIDN/messages '{"ciphertext":"{\"text\":\"n1\"}","nonce":"n","client_msg_id":"n1","device_id":"d1"}' "$TA" > /dev/null
+NOTIFS=$(curl -s -m 10 $B/v1/notifications -H "authorization: Bearer $TN")
+expect "notification kind message" "$(echo "$NOTIFS" | j 'd[0]["kind"]')" "message"
+NCOUNT=$(curl -s -m 10 $B/v1/notifications/unread-count -H "authorization: Bearer $TN" | j 'd["count"]')
+[ "$NCOUNT" -ge 1 ] 2>/dev/null && pass "notification unread count" || fail "notification unread count"
+NID=$(echo "$NOTIFS" | j 'd[0]["id"]')
+expect "mark notifications read" "$(curl -s -m 10 -X POST $B/v1/notifications/read -H 'content-type: application/json' -H "authorization: Bearer $TN" -d '{}' | j 'd["ok"]')" "True"
+expect "unread zero after read" "$(curl -s -m 10 $B/v1/notifications/unread-count -H "authorization: Bearer $TN" | j 'd["count"]')" "0"
+expect "other user cannot delete notification" "$(code -X DELETE $B/v1/notifications/$NID -H "authorization: Bearer $TA")" "404"
+expect "delete own notification" "$(code -X DELETE $B/v1/notifications/$NID -H "authorization: Bearer $TN")" "200"
+WS_OUT=$TMPDIR/ws-notify.out
+node scripts/ws-notify.mjs "$B" "$TN" 12 > "$WS_OUT" 2>&1 &
+WSPID=$!
+sleep 2
+post /v1/conversations/$CIDN/messages '{"ciphertext":"{\"text\":\"n2\"}","nonce":"n","client_msg_id":"n2","device_id":"d1"}' "$TA" > /dev/null
+wait $WSPID; WSRC=$?
+[ $WSRC -eq 0 ] && pass "websocket notification frame" || fail "websocket notification frame ($(cat "$WS_OUT"))"
+post /v1/conversations/$CIDN/messages "{\"ciphertext\":\"{\\\"text\\\":\\\"@no$SUF hi\\\"}\",\"nonce\":\"n\",\"client_msg_id\":\"n3\",\"device_id\":\"d1\"}" "$TA" > /dev/null
+expect "mention notification" "$(curl -s -m 10 $B/v1/notifications -H "authorization: Bearer $TN" | j 'd[0]["kind"]')" "mention"
+# --- end task 6 ---
+
 # --- Task 5: profile ---
 expect "patch status" "$(curl -s -m 10 -X PATCH $B/v1/me -H 'content-type: application/json' -H "authorization: Bearer $TA" -d '{"status":"building secrets"}' | j 'd["status"]')" "building secrets"
 expect "get me status" "$(curl -s -m 10 $B/v1/me -H "authorization: Bearer $TA" | j 'd["status"]')" "building secrets"
