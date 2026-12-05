@@ -13,9 +13,27 @@ export interface User {
   /** Owner-only. */
   email?: string | null;
   email_verified?: boolean;
+  /** Owner-only. First-run progress for /start (see Onboarding). */
+  onboarding?: Onboarding;
   created_at: string;
 }
 
+/**
+ * First-run progress, stored per user so it follows the person across devices.
+ * PATCH /v1/me { onboarding: Partial<Onboarding> } merges: scalar fields replace,
+ * arrays are replaced as sent (send the full list). Max 64 entries per array, 64 chars each.
+ */
+export interface Onboarding {
+  /** Current step id, e.g. "profile". Empty string before the first step. */
+  step: string;
+  done: string[];
+  skipped: string[];
+  /** ISO time when the person finished or dismissed /start, else null. */
+  completed_at: string | null;
+  hints_seen: string[];
+}
+
+/** @deprecated v1 sign-in result. v2 returns AuthResult (see ./auth). */
 export interface Session {
   token: string;
   user: User;
