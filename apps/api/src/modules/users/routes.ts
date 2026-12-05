@@ -54,6 +54,29 @@ export async function userRoutes(app: FastifyInstance) {
       if (!["public", "contacts", "private"].includes(b.profile_visibility)) throw badRequest("profile_visibility must be public, contacts or private");
       set("profile_visibility", b.profile_visibility);
     }
+    if (b.onboarding !== undefined) {
+      const o = b.onboarding;
+      if (!o || typeof o !== "object" || Array.isArray(o)) throw badRequest("onboarding must be an object", "invalid_request");
+      const ids = (v: unknown, field: string) => {
+        if (!Array.isArray(v) || v.length > 64 || !v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 64))
+          throw badRequest(`onboarding.${field} must be a list of up to 64 short ids`, "invalid_request");
+        return [...new Set(v as string[])];
+      };
+      const patch: Record<string, unknown> = {};
+      if (o.step !== undefined) {
+        if (typeof o.step !== "string" || o.step.length > 64) throw badRequest("onboarding.step must be a short id", "invalid_request");
+        patch.step = o.step;
+      }
+      for (const f of ["done", "skipped", "hints_seen"] as const) if (o[f] !== undefined) patch[f] = ids(o[f], f);
+      if (o.completed_at !== undefined) {
+        if (o.completed_at !== null && (typeof o.completed_at !== "string" || isNaN(Date.parse(o.completed_at))))
+          throw badRequest("onboarding.completed_at must be an ISO time or null", "invalid_request");
+        patch.completed_at = o.completed_at === null ? null : new Date(o.completed_at).toISOString();
+      }
+      // Merge into what is stored; unknown keys are dropped.
+      vals.push(JSON.stringify(patch));
+      sets.push(`onboarding = COALESCE(onboarding, '{}'::jsonb) || $${vals.length}::jsonb`);
+    }
     if (sets.length) {
       vals.push(req.auth.id);
       await db.query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${vals.length}`, vals);
@@ -74,7 +97,8 @@ export async function userRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as any;
     if (typeof b.password !== "string") throw badRequest("password is required");
     const row = await db.one<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [req.auth.id]);
-    if (!row || !(await verifyPassword(b.password, row.password_hash))) throw unauthorized("Wrong password");
+    // 400, not 401: a wrong password must not look like an expired session to the client.
+    if (!row || !(await verifyPassword(b.password, row.password_hash))) throw badRequest("That password is not right.", "wrong_password");
     await db.query(
       `UPDATE users SET display_name = 'Deleted user', username = 'deleted_' || substr(id::text,1,8), password_hash = '!',
          email = NULL, email_verified_at = NULL, avatar_url = NULL, about = '', status = NULL, deleted_at = now() WHERE id = $1`,

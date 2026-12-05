@@ -4,7 +4,22 @@ import { db } from "../db/index.js";
 import { iso } from "./http.js";
 
 export const USER_COLS =
-  "u.id, u.username, u.display_name, u.about, u.avatar_url, u.accent, u.created_at, u.email, u.email_verified_at, u.status, u.profile_visibility";
+  "u.id, u.username, u.display_name, u.about, u.avatar_url, u.accent, u.created_at, u.email, u.email_verified_at, u.status, u.profile_visibility, u.onboarding";
+
+const EMPTY_ONBOARDING = { step: "", done: [] as string[], skipped: [] as string[], completed_at: null as string | null, hints_seen: [] as string[] };
+
+/** Stored onboarding JSON, normalised to the full Onboarding shape. */
+export function onboardingView(raw: unknown) {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  return {
+    step: typeof o.step === "string" ? o.step : EMPTY_ONBOARDING.step,
+    done: arr(o.done),
+    skipped: arr(o.skipped),
+    completed_at: typeof o.completed_at === "string" ? o.completed_at : null,
+    hints_seen: arr(o.hints_seen),
+  };
+}
 
 export function userView(r: any, self = false): User {
   const u: User = {
@@ -21,6 +36,7 @@ export function userView(r: any, self = false): User {
   if (self) {
     u.email = r.email ?? null;
     u.email_verified = !!r.email_verified_at;
+    u.onboarding = onboardingView(r.onboarding);
   }
   return u;
 }

@@ -3,10 +3,12 @@
  * node-postgres (DATABASE_URL) or embedded PGlite (zero-config fallback).
  */
 import fs from "node:fs";
-import { config } from "../config.js";
+import type { Config } from "../config.js";
 
 export interface Queryable {
   query<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
+  /** Run a multi-statement script without parameters. */
+  exec(sql: string): Promise<void>;
 }
 
 export interface Db extends Queryable {
@@ -26,7 +28,7 @@ function withOne(base: Omit<Db, "one">): Db {
   }) as Db;
 }
 
-async function createPg(url: string): Promise<Db> {
+async function createPg(url: string, max: number): Promise<Db> {
   const pg = (await import("pg")).default;
   // Keep bigint (COUNT) as JS numbers; ids are uuids so no precision concern.
   pg.types.setTypeParser(20, (v: string) => Number(v));
@@ -36,9 +38,10 @@ async function createPg(url: string): Promise<Db> {
   const pool = new pg.Pool({
     connectionString: url,
     ssl: isLocal ? undefined : { rejectUnauthorized: false },
-    max: Number(process.env.PG_POOL_MAX ?? 10),
+    max,
   });
-  pool.on("error", (err) => console.error("[db] pool error", err));
+  // Idle-client errors (e.g. server restart) must not crash the process; the pool reconnects.
+  pool.on("error", () => {});
   return withOne({
     kind: "postgres",
     async query(sql, params = []) {
@@ -56,6 +59,9 @@ async function createPg(url: string): Promise<Db> {
           async query(sql, params = []) {
             const r = await client.query(sql, params as any[]);
             return r.rows;
+          },
+          async exec(sql) {
+            await client.query(sql);
           },
         });
         await client.query("COMMIT");
@@ -75,8 +81,9 @@ async function createPg(url: string): Promise<Db> {
 
 async function createPglite(dir: string): Promise<Db> {
   const { PGlite } = await import("@electric-sql/pglite");
-  fs.mkdirSync(dir, { recursive: true });
-  const db = new PGlite(dir);
+  const memory = dir === "memory://" || dir === ":memory:";
+  if (!memory) fs.mkdirSync(dir, { recursive: true });
+  const db = memory ? new PGlite() : new PGlite(dir);
   await db.waitReady;
   // PGlite is single-connection: serialize transactions against plain queries.
   let chain: Promise<unknown> = Promise.resolve();
@@ -97,7 +104,10 @@ async function createPglite(dir: string): Promise<Db> {
     tx: (fn) =>
       lock(() =>
         db.transaction(async (t) =>
-          fn({ query: async (sql, params = []) => norm((await t.query(sql, params as any[])).rows as any[]) }),
+          fn({
+            query: async (sql, params = []) => norm((await t.query(sql, params as any[])).rows as any[]),
+            exec: async (sql) => void (await t.exec(sql)),
+          }),
         ),
       ) as any,
     async close() {
@@ -108,7 +118,17 @@ async function createPglite(dir: string): Promise<Db> {
 
 export let db: Db;
 
-export async function initDb(): Promise<Db> {
-  db = config.databaseUrl ? await createPg(config.databaseUrl) : await createPglite(config.pgliteDir);
+export async function initDb(cfg: Pick<Config, "databaseUrl" | "pgliteDir" | "pgPoolMax">): Promise<Db> {
+  db = cfg.databaseUrl ? await createPg(cfg.databaseUrl, cfg.pgPoolMax) : await createPglite(cfg.pgliteDir);
   return db;
+}
+
+/** Cheap liveness probe used by /ready. */
+export async function pingDb(): Promise<boolean> {
+  try {
+    await db.query("SELECT 1");
+    return true;
+  } catch {
+    return false;
+  }
 }

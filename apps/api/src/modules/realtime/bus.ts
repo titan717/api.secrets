@@ -15,6 +15,7 @@ export interface Conn {
 const CHANNEL = "secrets:ws";
 const local = new Map<string, Set<Conn>>();
 let pub: any = null;
+let sub: any = null;
 let redisOn = false;
 
 export const redisStatus = () => (redisOn ? "on" : "off");
@@ -47,7 +48,7 @@ export async function initBus(log: { info: (m: string) => void; warn: (m: string
     const { Redis } = await import("ioredis");
     const opts = { maxRetriesPerRequest: null as any, lazyConnect: true, tls: config.redisUrl.startsWith("rediss://") ? {} : undefined };
     pub = new Redis(config.redisUrl, opts);
-    const sub = new Redis(config.redisUrl, opts);
+    sub = new Redis(config.redisUrl, opts);
     pub.on("error", (e: Error) => log.warn(`[redis] ${e.message}`));
     sub.on("error", (e: Error) => log.warn(`[redis] ${e.message}`));
     await Promise.all([pub.connect(), sub.connect()]);
@@ -64,8 +65,23 @@ export async function initBus(log: { info: (m: string) => void; warn: (m: string
   } catch (e: any) {
     log.warn(`[redis] unavailable, falling back to in-process bus: ${e?.message ?? e}`);
     pub = null;
+    sub = null;
     redisOn = false;
   }
+}
+
+export async function closeBus() {
+  const conns = [pub, sub].filter(Boolean);
+  pub = sub = null;
+  redisOn = false;
+  await Promise.all(conns.map((c: any) => c.quit().catch(() => c.disconnect())));
+}
+
+/** Every local connection (for shutdown). */
+export function allConns(): Conn[] {
+  const out: Conn[] = [];
+  for (const set of local.values()) for (const c of set) out.push(c);
+  return out;
 }
 
 /** Send a frame to every socket of the given users (optionally skipping one device). */
