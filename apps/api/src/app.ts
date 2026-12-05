@@ -87,7 +87,6 @@ export async function buildApp(): Promise<FastifyInstance> {
       const h = req.headers["x-request-id"];
       return typeof h === "string" && /^[\w.-]{8,64}$/.test(h) ? h : randomUUID();
     },
-    disableRequestLogging: config.env === "test",
   });
 
   app.setValidatorCompiler(validatorCompiler);

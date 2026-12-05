@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { db } from "../../db/index.js";
-import { badRequest, notFound, unauthorized, iso, forbidden } from "../../lib/http.js";
+import { badRequest, notFound, iso, forbidden } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
 import { requireAuth, normalizeUsername, verifyPassword } from "../auth/service.js";
 import { onlineAmong, lastSeenOf, publish, profileAudience, dropDevice } from "../realtime/bus.js";

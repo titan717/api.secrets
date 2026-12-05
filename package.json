@@ -1,15 +1,18 @@
 {
   "name": "secrets",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "packageManager": "pnpm@9.15.9",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20.19"
+  },
   "scripts": {
-    "dev": "pnpm -r --parallel --filter ./apps/* dev",
-    "build": "pnpm --filter @secrets/web build && pnpm --filter @secrets/api build",
+    "dev": "pnpm --filter @secrets/api dev",
+    "build": "pnpm --filter @secrets/shared --filter @secrets/api --if-present build",
     "start": "pnpm --filter @secrets/api start",
-    "lint": "pnpm -r --if-present lint",
-    "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm -r --if-present test"
+    "lint": "pnpm --filter @secrets/shared --filter @secrets/api lint",
+    "typecheck": "pnpm --filter @secrets/shared --filter @secrets/api typecheck",
+    "test": "pnpm --filter @secrets/api test",
+    "test:e2e": "pnpm --filter @secrets/api test:e2e"
   }
 }

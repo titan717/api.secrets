@@ -8,3 +8,5 @@ dist
 .pglite
 data/
 coverage
+test-results/
+playwright-report/

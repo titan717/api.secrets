@@ -28,6 +28,7 @@ function itemView(r: any): VaultItem {
 }
 
 function cleanName(v: unknown, fallback = "file"): string {
+  // eslint-disable-next-line no-control-regex -- strip control characters from file names
   const s = typeof v === "string" ? v.replace(/[\u0000-\u001f/\\]/g, "").trim() : "";
   return (s || fallback).slice(0, 200);
 }

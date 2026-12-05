@@ -13,7 +13,7 @@ export interface Routes {
     res: User;
   };
   "DELETE /v1/me": { body: { password: string }; res: { ok: true } };
-  "POST /v1/me/export": { body: {}; res: unknown };
+  "POST /v1/me/export": { body: Record<string, never>; res: unknown };
   "GET /v1/users/search": { query: { q: string }; res: User[] };
   "GET /v1/users/:username": { res: User };
 
@@ -47,8 +47,8 @@ export interface Routes {
   "PATCH /v1/docks/:id": { body: Partial<Pick<Dock, "name" | "description" | "icon_url" | "visibility">>; res: Dock };
   "DELETE /v1/docks/:id": { res: { ok: true } };
   "POST /v1/docks/:id/join": { body: { invite_code?: string }; res: Dock };
-  "POST /v1/docks/:id/leave": { body: {}; res: { ok: true } };
-  "POST /v1/docks/:id/invite": { body: {}; res: { invite_code: string } };
+  "POST /v1/docks/:id/leave": { body: Record<string, never>; res: { ok: true } };
+  "POST /v1/docks/:id/invite": { body: Record<string, never>; res: { invite_code: string } };
   "GET /v1/docks/:id/members": { res: DockMember[] };
   "PATCH /v1/docks/:id/members/:userId": { body: { role: DockRole }; res: DockMember };
   "DELETE /v1/docks/:id/members/:userId": { res: { ok: true } };
