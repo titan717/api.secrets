@@ -1,38 +1,63 @@
 # api.secrets
 
-> Your world. Your people. Your space.
+The backend for Mercury: a Fastify 5 API with REST, WebSockets, accounts, docks and attachments.
+The frontend of record is [titan717/mercury](https://github.com/titan717/mercury), hosted separately.
 
-pnpm TypeScript monorepo for **Secrets**:
-
-| Path | What |
-| --- | --- |
-| `apps/api` | Fastify backend — auth, profiles, realtime messaging (WebSockets), Docks, attachments. Serves the web build in production. |
-| `apps/web` | Legacy React + Vite client (violet-on-black). **Do not edit** — the new frontend lives in titan717/secrets and is hosted separately. |
-| `packages/shared` | Shared types: message envelope, REST routes, WS frames, AI and voice contracts. |
-
-Related repos: [docs.secrets](https://github.com/titan717/docs.secrets) · [ai.secrets](https://github.com/titan717/ai.secrets) · [voice.secretsapi](https://github.com/titan717/voice.secretsapi)
-
-## Run locally
+## Run it
 
 ```bash
 corepack enable
-pnpm install
-pnpm dev        # api on :8080, web on :5173
+pnpm install --filter @secrets/api... --filter @secrets/shared
+pnpm dev
 ```
 
-No database needed for a first run: without `DATABASE_URL` the API uses embedded Postgres (PGlite) in `./data`. Without `REDIS_URL` WebSocket fan-out is in-process.
+The API listens on http://localhost:8080 with no configuration: an embedded Postgres (PGlite in
+`apps/api/data/pglite`), in-process WebSocket fan-out and a console mailer. Mail that would be sent
+is printed to the log and kept at `GET /v1/dev/outbox?to=<email>` so you can open verify and reset
+links. CORS allows `localhost` and `127.0.0.1` on ports 5173 and 4173 with credentials.
 
-## Deploy (one click)
+## What is here
 
-Static web serving is opt-in: the API only serves `apps/web/dist` when the dist exists and `SERVE_WEB` is not `"0"`. With the new frontend hosted separately, leave `SERVE_WEB` unset or `0`.
+| Path | What |
+| --- | --- |
+| `apps/api` | Fastify API. Auth v2, users, conversations, docks, messages, attachments, realtime. |
+| `apps/api/migrations` | Versioned SQL migrations, applied in order at boot, checksummed. |
+| `packages/shared` | Contract shared with the client: `auth.ts`, `api.ts`, `ws.ts`, `types.ts`. |
+| `apps/web` | Legacy client, kept for reference only. Not built or deployed from here. |
 
+Related: [voice.secretsapi](https://github.com/titan717/voice.secretsapi) reads the same access
+token (HS256, `sub`, `username`, `did`) through a shared `JWT_SECRET`.
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/titan717/api.secrets)
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template?template=https://github.com/titan717/api.secrets)
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/titan717/api.secrets&env=VITE_API_URL,VITE_AI_URL,VITE_VOICE_URL)
+## Checks
 
-- **Render** (`render.yaml`): API + web on one service, with Postgres and Redis.
-- **Railway** (`railway.json` + `Dockerfile`): API + web in one container. Add a Postgres plugin and set `DATABASE_URL` (optional).
-- **Vercel** (`vercel.json`): web client only (Vercel cannot host the WebSocket server). Set `VITE_API_URL` to your Render/Railway API URL.
+```bash
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
+pnpm test:e2e     # starts the API on :8197 and runs sign up, verify, sign in, socket, send, ack
+```
 
-See `.env.example` for all variables.
+The OpenAPI document is served at `/docs/openapi.json`; `pnpm --filter @secrets/api openapi`
+writes it to a file. Liveness is `/health`; readiness, with database, Redis and mailer status, is `/ready`.
+
+## Configure
+
+Every variable is documented in [`apps/api/.env.example`](apps/api/.env.example). The API reads
+the process environment and refuses to boot with a clear list of problems when the config is
+wrong. In production it requires a `JWT_SECRET` of at least 32 characters that is not the dev
+secret, an explicit `CORS_ORIGIN` allow-list (never `*`), `APP_URL`, `MAIL_FROM`, and Resend
+(`RESEND_API_KEY`) or SMTP (`SMTP_URL`).
+
+## Deploy
+
+- Docker: `docker build -t mercury-api .` builds a small non-root image that runs `node dist/index.js` on port 8080.
+- Render: `render.yaml` runs the Dockerfile with Postgres and Redis. Set `CORS_ORIGIN`, `APP_URL`, `MAIL_FROM` and `RESEND_API_KEY`.
+- Railway: `railway.json` builds the Dockerfile and checks `/ready`. Add Postgres and set the same variables.
+
+The refresh token lives in an HttpOnly cookie scoped to `/v1/auth`. In production it is
+`SameSite=None; Secure` so a separately hosted app can refresh. Browsers that block third-party
+cookies (Safari) will drop it when the app and API are on different sites, so serve the API on a
+sibling subdomain of the app, for example `app.example.com` and `api.example.com`.
+
+## Privacy
+
+Messages are stored on the server and are not end-to-end encrypted. Passwords are hashed with
+argon2id; verify, reset and refresh tokens are stored only as hashes.
