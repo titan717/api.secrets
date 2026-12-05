@@ -30,10 +30,10 @@ export const CHANGELOG: ChangelogEntry[] = [
     title: "Sign in your way, and Grace on the server",
     summary: "Email sign-in, a real friends list, a weekly changelog and Grace running through your own key.",
     items: [
-      { kind: "new", title: "Sign in with email or username", body: "Use whichever you remember. Forgot your password? A reset link now lands in your inbox.", href: "/login" },
-      { kind: "new", title: "Grace runs on your key", body: "Add an OpenRouter or Gemini key in Agents settings. Replies stream straight from the model, and the key stays on your device.", href: "/agents" },
+      { kind: "new", title: "Sign in with email or username", body: "Use whichever you remember. Forgot your password? A reset link now lands in your inbox.", href: "/settings/account" },
+      { kind: "new", title: "Grace runs on your key", body: "Add an OpenRouter or Gemini key in Agents settings. Replies stream straight from the model, and the key stays on your device.", href: "/ai" },
       { kind: "new", title: "Friends", body: "Add people by @username. They get a notification, and adding each other back makes it mutual.", href: "/friends/add" },
-      { kind: "new", title: "This changelog", body: "Every week, what shipped and where to try it. A dot on Settings tells you when there is something new.", href: "/changelog" },
+      { kind: "new", title: "This changelog", body: "Every week, what shipped and where to try it. A dot on Changelog and on You tells you when there is something new." },
       { kind: "improved", title: "Safer accounts", body: "Ten wrong passwords lock sign-in for 15 minutes, and resetting a password signs out every other device." },
       { kind: "fixed", title: "Email confirmation works", body: "Confirmation links now arrive by email and open straight into the app.", href: "/settings" },
     ],
