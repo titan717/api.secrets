@@ -113,7 +113,8 @@ export async function authRoutes(fastify: FastifyInstance) {
     async (req, reply) => {
       const { identifier, password } = req.body;
       await hit(rules.loginIp, req.ip);
-      const byEmail = identifier.includes("@");
+      // "@ava" is a handle, "ava@x.io" is an email.
+      const byEmail = /^[^@]+@/.test(identifier);
       const u = await db.one<{ id: string; password_hash: string; is_bot: boolean; deleted_at: Date | null }>(
         byEmail
           ? `SELECT id, password_hash, is_bot, deleted_at FROM users WHERE lower(email) = $1 AND deleted_at IS NULL`

@@ -81,6 +81,13 @@ export async function realtimeRoutes(app: FastifyInstance) {
     const fail = (message: string, code: WsErrorCode, client_msg_id?: string) =>
       send({ t: "error", code, message, ...(client_msg_id ? { client_msg_id } : {}) });
 
+    // Read the client IP now: after the upgrade the raw request socket may be gone.
+    let ip = "unknown";
+    try {
+      ip = req.ip ?? "unknown";
+    } catch {
+      /* injected sockets have no address */
+    }
     let user: AuthUser | null = null;
     let conn: Conn | null = null;
     let authing = false;
@@ -136,7 +143,7 @@ export async function realtimeRoutes(app: FastifyInstance) {
     const authenticate = async (token: string | null) => {
       authing = true;
       try {
-        await hit(rules.wsAuthIp, req.ip);
+        await hit(rules.wsAuthIp, ip);
         const u = await verifyToken(token);
         if (socket.readyState !== 1) return;
         user = u;
@@ -157,6 +164,7 @@ export async function realtimeRoutes(app: FastifyInstance) {
         for (const id of contacts) send(presenceFrame(id, online.has(id), seen.get(id) ?? null));
         for (const f of pending.splice(0)) await handle(f);
       } catch (e) {
+        if (!(e instanceof HttpError)) req.log.warn({ err: e }, "ws auth failed");
         fail(e instanceof HttpError ? e.message : "Sign in to continue.", e instanceof HttpError && e.status === 429 ? "rate_limited" : "unauthorized");
         socket.close(WS_CLOSE.unauthorized, "unauthorized");
       } finally {
