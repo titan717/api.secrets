@@ -282,6 +282,31 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications (user_id, created_at DESC);
 `,
   },
+  {
+    id: "010_friends_changelog_ai",
+    sql: `
+CREATE TABLE IF NOT EXISTS friends (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  friend_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, friend_id)
+);
+CREATE INDEX IF NOT EXISTS friends_friend_idx ON friends (friend_id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS changelog_seen text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_logins int NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until timestamptz;
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider text NOT NULL,
+  model text NOT NULL,
+  tokens_in int NOT NULL DEFAULT 0,
+  tokens_out int NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ai_usage_user_idx ON ai_usage (user_id, created_at DESC);
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {

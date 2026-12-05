@@ -3,6 +3,7 @@ import path from "node:path";
 const env = process.env;
 
 export const DEV_JWT_SECRET = "secrets-dev-secret-change-me";
+export const isProd = env.NODE_ENV === "production";
 
 export const config = {
   port: Number(env.PORT ?? 8080),
@@ -20,5 +21,31 @@ export const config = {
   maxUploadBytes: 8 * 1024 * 1024,
   webDist: env.WEB_DIST ?? null,
   serveWeb: env.SERVE_WEB,
-  logLevel: env.LOG_LEVEL ?? (env.NODE_ENV === "production" ? "info" : "info"),
+  logLevel: env.LOG_LEVEL ?? "info",
+  /** Public URL of the web app, used in email links (e.g. https://mercury.example.com/#). */
+  appUrl: (env.APP_URL ?? "http://localhost:5173/#").replace(/\/+$/, ""),
+  /** Outgoing mail. RESEND_API_KEY wins; otherwise mail is logged (dev) or dropped. */
+  mail: {
+    resendKey: env.RESEND_API_KEY?.trim() || null,
+    from: env.MAIL_FROM?.trim() || "Mercury <hello@mercury.local>",
+  },
+  /** Expose one-time tokens in responses for local testing. Never on in production. */
+  exposeDevTokens: !isProd && env.EXPOSE_DEV_TOKENS !== "0",
+  /** Lock an account for 15 minutes after this many wrong passwords in a row. */
+  maxFailedLogins: Number(env.MAX_FAILED_LOGINS ?? 10),
+  ai: {
+    /** Optional server-side keys. Users can always bring their own per request. */
+    openrouterKey: env.OPENROUTER_API_KEY?.trim() || null,
+    geminiKey: env.GEMINI_API_KEY?.trim() || null,
+    openrouterBase: env.OPENROUTER_BASE_URL?.trim() || "https://openrouter.ai/api/v1",
+    geminiBase: env.GEMINI_BASE_URL?.trim() || "https://generativelanguage.googleapis.com/v1beta/openai",
+  },
 };
+
+/** Refuse to boot with unsafe production settings. Returns the list of problems. */
+export function productionProblems(): string[] {
+  if (!isProd) return [];
+  const p: string[] = [];
+  if (config.jwtSecret === DEV_JWT_SECRET || config.jwtSecret.length < 32) p.push("JWT_SECRET must be set to a random string of at least 32 characters");
+  return p;
+}

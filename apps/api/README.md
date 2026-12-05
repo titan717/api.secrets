@@ -29,6 +29,15 @@ If `apps/web/dist` exists it is served on the same origin with SPA fallback (non
 | `CORS_ORIGIN` | `*` | Comma-separated origins |
 | `WEB_DIST` | auto | Override path to the web build |
 | `PG_POOL_MAX` | `10` | |
+| `APP_URL` | `http://localhost:5173/#` | Public web app URL used in email links (`/verify?token=`, `/reset?token=`) |
+| `RESEND_API_KEY` | – | Sends verification and reset email through Resend. Unset → mail is logged (dev) |
+| `MAIL_FROM` | `Mercury <hello@mercury.local>` | Sender for outgoing mail |
+| `EXPOSE_DEV_TOKENS` | on outside production | Returns one-time tokens as `dev_token` so local flows work without mail. Always off when `NODE_ENV=production` |
+| `MAX_FAILED_LOGINS` | `10` | Wrong passwords in a row before a 15 minute lock (HTTP 423 `locked`). A password reset unlocks |
+| `OPENROUTER_API_KEY` | – | Optional server key for Grace. Users can bring their own per request in `x-provider-key` |
+| `GEMINI_API_KEY` | – | Same, for Gemini (OpenAI-compatible endpoint) |
+
+In production the API refuses to boot unless `JWT_SECRET` is at least 32 random characters.
 
 Migrations (`src/db/migrations.ts`) are plain SQL, applied once each at boot inside a transaction
 (advisory-locked on Postgres). First boot seeds the bot user `@secrets` and the public dock
@@ -61,8 +70,11 @@ src/
 
 Auth: `Authorization: Bearer <token>` (also accepted: `x-secrets-token` header). Errors are `{ error, message }`.
 
-**Auth** — `POST /v1/auth/signup` `{username,password,display_name?}` → `Session` (201) ·
-`POST /v1/auth/login` → `Session` · `POST /v1/auth/logout` (revokes this device; closes its sockets) ·
+**Auth** — `POST /v1/auth/signup` `{username,password,email?,display_name?,birthday?}` → `Session` (201, sends a verification email) ·
+`POST /v1/auth/login` `{identifier,password}` (identifier is a username, `@username` or email; `username`/`email` keys also accepted) → `Session`, 423 `locked` after repeated failures ·
+`GET /v1/auth/email-available?email=` · `POST /v1/auth/verify-email {token}` · `POST /v1/auth/resend-verification` ·
+`POST /v1/auth/forgot-password {email}` (always 200) · `POST /v1/auth/reset-password {token,password}` (revokes every session) ·
+`POST /v1/auth/change-password {current_password,new_password}` (400 `same_password` on reuse) · `POST /v1/auth/service-token` · `POST /v1/auth/logout` (revokes this device; closes its sockets) ·
 `GET /v1/auth/username-available?username=` · extra: `GET /v1/auth/sessions`, `DELETE /v1/auth/sessions/:deviceId`.
 Usernames: 3–24 chars `[a-z0-9_.]`, case-insensitive (stored lowercase). Passwords ≥ 8 chars.
 
@@ -127,6 +139,17 @@ Inline priority tokens are stripped from titles: `!high` `!h` `!urgent` `!!` →
 Bytes are stored privately and never served by `/v1/attachments/:id`. `nonce` is reserved for client-side encryption later.
 
 **Health** — `GET /health` → `{ ok: true, db: "postgres"|"pglite", redis: "on"|"off" }`.
+
+**Friends** — `GET /v1/friends` · `POST /v1/friends {user_id}` (201, notifies them; 409 `already_friends`) · `DELETE /v1/friends/:id`.
+
+**Meta** — `GET /v1/config` (feature flags, auth and AI capabilities, latest changelog id) ·
+`GET /v1/changelog` (weekly entries; with a session each has `unseen` and the body has an `unseen` count) · `POST /v1/changelog/seen {id?}`.
+New weekly entries go at the top of `src/modules/meta/changelog.ts`.
+
+**Grace (AI)** — `GET /ai/health` · `GET /ai/v1/models?provider=openrouter|gemini` ·
+`POST /ai/v1/chat` (signed in; SSE of `AiStreamEvent`; key from `x-provider-key` or the server env) ·
+`POST /ai/v1/chat/:runId/confirm {call_id, approve}` · `POST /ai/v1/chat/:runId/stop`.
+In agent mode Grace can `list_conversations`, `read_conversation`, `search_notes`, `list_tasks`, and, after you approve, `create_task` and `send_message`. Keys are never stored or logged; token counts go to `ai_usage`.
 
 ## WebSocket — `/v1/ws?token=<session token>`
 

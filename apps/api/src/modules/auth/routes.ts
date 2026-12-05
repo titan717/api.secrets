@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Session } from "@secrets/shared";
 import { db } from "../../db/index.js";
-import { badRequest, conflict, unauthorized, uuid, str, notFound, iso, forbidden } from "../../lib/http.js";
+import { badRequest, conflict, unauthorized, uuid, str, notFound, iso, forbidden, HttpError } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
 import { USERNAME_RE, normalizeUsername, hashPassword, verifyPassword, signSession, signService, requireAuth, bearer } from "./service.js";
 import { issueToken, consumeToken } from "./tokens.js";
@@ -10,6 +10,34 @@ import { dropDevice } from "../realtime/bus.js";
 import { closeConn } from "../realtime/ws.js";
 import { authLimit } from "../../lib/rate.js";
 import { welcomeDm } from "../../db/seed.js";
+import { config } from "../../config.js";
+import { layout, sendMail } from "../../lib/mail.js";
+
+async function mailVerify(to: string, name: string, raw: string, log: any) {
+  const url = `${config.appUrl}/verify?token=${encodeURIComponent(raw)}`;
+  const body = layout({
+    heading: `Confirm your email, ${name}`,
+    body: "Tap the button to confirm this address. It lets you sign in with your email and get back into your account if you forget your password.",
+    cta: "Confirm email",
+    url,
+    foot: "This link works for 24 hours. If you didn't create a Mercury account, you can ignore this email.",
+  });
+  await sendMail({ to, subject: "Confirm your email for Mercury", ...body }, log);
+}
+
+async function mailReset(to: string, name: string, raw: string, log: any) {
+  const url = `${config.appUrl}/reset?token=${encodeURIComponent(raw)}`;
+  const body = layout({
+    heading: `Reset your password, ${name}`,
+    body: "Someone asked to reset the password for your Mercury account. If it was you, choose a new one below. Every other device will be signed out.",
+    cta: "Choose a new password",
+    url,
+    foot: "This link works for 30 minutes. If you didn't ask for this, your password stays the same.",
+  });
+  await sendMail({ to, subject: "Reset your Mercury password", ...body }, log);
+}
+
+const dev = (dev_token: string | undefined) => (dev_token && config.exposeDevTokens ? { dev_token } : {});
 
 function validateUsername(raw: unknown): string {
   const u = normalizeUsername(str(raw, "username")!);
@@ -82,21 +110,56 @@ export async function authRoutes(app: FastifyInstance) {
     }
     await joinDefaultDocks(id).catch((e) => req.log.warn({ err: e }, "auto-join failed"));
     await welcomeDm(id, display_name).catch((e) => req.log.warn({ err: e }, "welcome dm failed"));
+    let dev_token: string | undefined;
+    if (email) {
+      dev_token = await issueToken(id, "verify", 60 * 24);
+      void mailVerify(email, display_name, dev_token, req.log);
+    }
     reply.code(201);
-    return createSession(id, username, req.headers["user-agent"]);
+    return { ...(await createSession(id, username, req.headers["user-agent"])), ...dev(dev_token) };
   });
 
   app.post("/v1/auth/login", async (req) => {
     authLimit(`login:${req.ip}`);
     const b = (req.body ?? {}) as any;
-    if (typeof b.username !== "string" || typeof b.password !== "string") throw badRequest("username and password are required");
-    const username = normalizeUsername(b.username);
-    const u = await db.one<{ id: string; password_hash: string; is_bot: boolean; deleted_at: Date | null }>(
-      `SELECT id, password_hash, is_bot, deleted_at FROM users WHERE username = $1`,
-      [username],
+    const ident = typeof b.identifier === "string" ? b.identifier : typeof b.username === "string" ? b.username : typeof b.email === "string" ? b.email : null;
+    if (!ident || typeof b.password !== "string") throw badRequest("Username or email and password are required");
+    const raw = ident.trim();
+    const byEmail = raw.includes("@") && !raw.startsWith("@");
+    const u = await db.one<{ id: string; username: string; password_hash: string; is_bot: boolean; deleted_at: Date | null; failed_logins: number; locked_until: Date | null }>(
+      byEmail
+        ? `SELECT id, username, password_hash, is_bot, deleted_at, failed_logins, locked_until FROM users WHERE lower(email) = $1`
+        : `SELECT id, username, password_hash, is_bot, deleted_at, failed_logins, locked_until FROM users WHERE username = $1`,
+      [byEmail ? raw.toLowerCase() : normalizeUsername(raw)],
     );
-    if (!u || u.is_bot || u.deleted_at || !(await verifyPassword(b.password, u.password_hash))) throw unauthorized("Wrong username or password");
-    return createSession(u.id, username, req.headers["user-agent"]);
+    const wrong = byEmail ? "Wrong email or password" : "Wrong username or password";
+    if (!u || u.is_bot || u.deleted_at) {
+      await verifyPassword(b.password, "$2a$10$CwTycUXWue0Thq9StjUM0uJ8u1Yk2oHBl8G9D4yPZbOQ1Q2G7tW1u").catch(() => false); // even timing
+      throw unauthorized(wrong);
+    }
+    if (u.locked_until && new Date(u.locked_until).getTime() > Date.now()) {
+      const mins = Math.ceil((new Date(u.locked_until).getTime() - Date.now()) / 60000);
+      throw new HttpError(423, "locked", `Too many wrong passwords. Try again in ${mins} minute${mins === 1 ? "" : "s"}, or reset your password.`);
+    }
+    if (!(await verifyPassword(b.password, u.password_hash))) {
+      const n = (u.failed_logins ?? 0) + 1;
+      await db.query(
+        `UPDATE users SET failed_logins = $2, locked_until = CASE WHEN $4::int >= $3::int THEN now() + interval '15 minutes' ELSE locked_until END WHERE id = $1`,
+        [u.id, n >= config.maxFailedLogins ? 0 : n, config.maxFailedLogins, n],
+      );
+      throw unauthorized(wrong);
+    }
+    if (u.failed_logins || u.locked_until) await db.query(`UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1`, [u.id]);
+    return createSession(u.id, u.username, req.headers["user-agent"]);
+  });
+
+  app.get("/v1/auth/email-available", async (req) => {
+    const raw = (req.query as any)?.email;
+    if (typeof raw !== "string") throw badRequest("email is required");
+    const e = raw.trim().toLowerCase();
+    if (!EMAIL_RE.test(e)) return { available: false };
+    const row = await db.one(`SELECT 1 FROM users WHERE lower(email) = $1`, [e]);
+    return { available: !row };
   });
 
   app.post("/v1/auth/logout", { preHandler: requireAuth }, async (req) => {
@@ -122,14 +185,15 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post("/v1/auth/resend-verification", { preHandler: requireAuth }, async (req) => {
     authLimit(`resend:${req.ip}`);
-    const row = await db.one<{ email: string | null; email_verified_at: Date | null }>(
-      `SELECT email, email_verified_at FROM users WHERE id = $1`,
+    const row = await db.one<{ email: string | null; email_verified_at: Date | null; display_name: string }>(
+      `SELECT email, email_verified_at, display_name FROM users WHERE id = $1`,
       [req.auth.id],
     );
     if (!row?.email) throw badRequest("Add an email address first", "no_email");
     if (row.email_verified_at) return { ok: true as const, already: true };
-    const dev_token = await issueToken(req.auth.id, "verify", 60);
-    return { ok: true as const, ...(process.env.NODE_ENV !== "production" ? { dev_token } : {}) };
+    const dev_token = await issueToken(req.auth.id, "verify", 60 * 24);
+    await mailVerify(row.email, row.display_name, dev_token, req.log);
+    return { ok: true as const, ...dev(dev_token) };
   });
 
   app.post("/v1/auth/verify-email", async (req) => {
@@ -146,10 +210,14 @@ export async function authRoutes(app: FastifyInstance) {
     const email = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
     let dev_token: string | undefined;
     if (email) {
-      const u = await db.one<{ id: string }>(`SELECT id FROM users WHERE lower(email) = $1 AND deleted_at IS NULL`, [email]);
-      if (u) dev_token = await issueToken(u.id, "reset", 30);
+      const u = await db.one<{ id: string; display_name: string }>(`SELECT id, display_name FROM users WHERE lower(email) = $1 AND deleted_at IS NULL`, [email]);
+      if (u) {
+        dev_token = await issueToken(u.id, "reset", 30);
+        await mailReset(email, u.display_name, dev_token, req.log);
+      }
     }
-    return { ok: true as const, ...(dev_token && process.env.NODE_ENV !== "production" ? { dev_token } : {}) };
+    // Same answer whether or not the email exists, so this can't be used to find accounts.
+    return { ok: true as const, ...dev(dev_token) };
   });
 
   app.post("/v1/auth/reset-password", async (req) => {
@@ -159,7 +227,7 @@ export async function authRoutes(app: FastifyInstance) {
     const password = validatePassword(b.password);
     const userId = await consumeToken(b.token, "reset");
     const hash = await hashPassword(password);
-    await db.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [hash, userId]);
+    await db.query(`UPDATE users SET password_hash = $1, failed_logins = 0, locked_until = NULL WHERE id = $2`, [hash, userId]);
     const revoked = await db.query<{ device_id: string }>(
       `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL RETURNING device_id`,
       [userId],
@@ -175,6 +243,7 @@ export async function authRoutes(app: FastifyInstance) {
     const current = await db.one<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [req.auth.id]);
     if (!current || !(await verifyPassword(b.current_password, current.password_hash))) throw unauthorized("Wrong password");
     const newPassword = validatePassword(b.new_password);
+    if (newPassword === b.current_password) throw badRequest("Pick a password you haven't used here", "same_password");
     const hash = await hashPassword(newPassword);
     await db.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [hash, req.auth.id]);
     const revoked = await db.query<{ device_id: string }>(

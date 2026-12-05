@@ -6,7 +6,7 @@ import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
-import { config } from "./config.js";
+import { config, isProd } from "./config.js";
 import { db } from "./db/index.js";
 import { HttpError } from "./lib/http.js";
 import { redisStatus } from "./modules/realtime/bus.js";
@@ -22,6 +22,9 @@ import { noteRoutes } from "./modules/notes/routes.js";
 import { taskRoutes } from "./modules/tasks/routes.js";
 import { vaultRoutes } from "./modules/vault/routes.js";
 import { notificationRoutes } from "./modules/notifications/routes.js";
+import { friendRoutes } from "./modules/friends/routes.js";
+import { metaRoutes } from "./modules/meta/routes.js";
+import { aiRoutes } from "./modules/ai/routes.js";
 
 function findWebDist(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -46,10 +49,21 @@ export async function buildApp(): Promise<FastifyInstance> {
     origin: config.corsOrigin.includes("*") ? true : config.corsOrigin,
     credentials: true,
     methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["content-type", "authorization", "x-secrets-token"],
+    allowedHeaders: ["content-type", "authorization", "x-secrets-token", "x-provider-key", "x-github-token"],
+    exposedHeaders: ["x-run-id", "retry-after"],
   });
   await app.register(multipart, { limits: { fileSize: config.maxUploadBytes, files: 1 } });
   await app.register(websocket, { options: { maxPayload: 256 * 1024 } });
+
+  app.addHook("onSend", async (_req, reply, payload) => {
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("referrer-policy", "strict-origin-when-cross-origin");
+    reply.header("x-frame-options", "DENY");
+    reply.header("cross-origin-opener-policy", "same-origin");
+    reply.header("permissions-policy", "camera=(), geolocation=(), microphone=(self)");
+    if (isProd) reply.header("strict-transport-security", "max-age=31536000; includeSubDomains");
+    return payload;
+  });
 
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError && (err as any).retryAfter) reply.header("retry-after", String((err as any).retryAfter));
@@ -76,6 +90,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(taskRoutes);
   await app.register(vaultRoutes);
   await app.register(notificationRoutes);
+  await app.register(friendRoutes);
+  await app.register(metaRoutes);
+  await app.register(aiRoutes);
 
   const webDist = findWebDist();
   if (webDist && config.serveWeb !== "0") {
@@ -83,7 +100,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     await app.register(fastifyStatic, { root: webDist, prefix: "/", wildcard: false, index: ["index.html"] });
     app.setNotFoundHandler((req, reply) => {
       const url = req.raw.url ?? "/";
-      if (req.method !== "GET" || url.startsWith("/v1/") || url === "/v1" || url.startsWith("/health"))
+      if (req.method !== "GET" || url.startsWith("/v1/") || url.startsWith("/ai/") || url === "/v1" || url.startsWith("/health"))
         return reply.code(404).send({ error: "not_found", message: "Route not found" });
       // Hashed assets: real 404 for missing files with an extension.
       if (/\.[a-z0-9]{1,8}(\?|$)/i.test(url) && !url.endsWith(".html")) return reply.code(404).send({ error: "not_found", message: "File not found" });

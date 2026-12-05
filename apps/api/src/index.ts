@@ -1,4 +1,4 @@
-import { config, DEV_JWT_SECRET } from "./config.js";
+import { config, DEV_JWT_SECRET, productionProblems } from "./config.js";
 import { initDb, db } from "./db/index.js";
 import { migrate } from "./db/migrations.js";
 import { seed } from "./db/seed.js";
@@ -6,6 +6,11 @@ import { initBus } from "./modules/realtime/bus.js";
 import { buildApp } from "./app.js";
 
 async function main() {
+  const problems = productionProblems();
+  if (problems.length) {
+    console.error("Refusing to start in production:\n - " + problems.join("\n - "));
+    process.exit(1);
+  }
   const app = await buildApp();
   const log = app.log;
   if (config.jwtSecret === DEV_JWT_SECRET) log.warn("JWT_SECRET is not set — using an insecure development secret. Set JWT_SECRET in production!");
