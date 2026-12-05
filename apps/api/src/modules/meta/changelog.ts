@@ -26,10 +26,13 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: "2026-W49",
     date: "2026-11-30",
-    version: "0.3.0",
-    title: "Sign in your way, and Grace on the server",
-    summary: "Email sign-in, a real friends list, a weekly changelog and Grace running through your own key.",
+    version: "0.4.0",
+    title: "A calmer look, and a workshop for your agents",
+    summary: "Voxel Serenity, a new Home, softer Messages and Plugins that set up coding agents, GitHub and Android for you. Plus email sign-in, friends and Grace on your own key.",
     items: [
+      { kind: "new", title: "Plugins for agents", body: "Agents → Plugins sets up Cursor, Codex, OpenCode, Antigravity and Claude Code with one script that installs what they need. It also connects GitHub with your own token and talks to an Android phone over USB, right from the browser.", href: "/ai/plugins" },
+      { kind: "new", title: "A calmer Mercury", body: "A new light look called Voxel Serenity: soft sky, frosted panels, chunky pixel icons and a Home screen that gathers your messages, runs and docks in one place.", href: "/home" },
+      { kind: "improved", title: "Messages feel softer", body: "Rounder bubbles, a tactile composer and clearer rows in the list, so long threads are easier to scan.", href: "/chats" },
       { kind: "new", title: "Sign in with email or username", body: "Use whichever you remember. Forgot your password? A reset link now lands in your inbox.", href: "/settings/account" },
       { kind: "new", title: "Grace runs on your key", body: "Add an OpenRouter or Gemini key in Agents settings. Replies stream straight from the model, and the key stays on your device.", href: "/ai" },
       { kind: "new", title: "Friends", body: "Add people by @username. They get a notification, and adding each other back makes it mutual.", href: "/friends/add" },
