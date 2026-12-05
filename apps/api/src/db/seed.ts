@@ -8,27 +8,29 @@ import { createChannel, DEFAULT_DOCK_HANDLE } from "../modules/docks/service.js"
 export const BOT_USERNAME = "secrets";
 export let botId = "";
 
-const WELCOME_GENERAL = `Welcome to Secrets HQ 👋
+const WELCOME_GENERAL = `Welcome to Mercury.
 
-Your world. Your people. Your space.
+This is the public dock everyone joins on signup. Say hello, ask a question, or look around:
+- Start a direct message or a group from Chats
+- Make a dock of your own, public or private
+- Reply, react and share images in any conversation`;
 
-This is a public dock everyone joins on signup. Say hi, ask questions, and explore:
-• Start a DM or a group from the chats tab
-• Create your own dock (public or private) for your crew
-• React, reply and share images in any conversation`;
+const WELCOME_ANNOUNCEMENTS = `News from the Mercury team lands here. Only dock admins can post in #announcements.`;
 
-const WELCOME_ANNOUNCEMENTS = `📣 Product news and updates from the Secrets team land here. Only dock admins can post in #announcements.`;
-
-/** First-boot seed: the "secrets" bot and the public "Secrets HQ" dock. Idempotent. */
+/**
+ * First-boot seed: the house account and the public Mercury dock. Idempotent.
+ * The bot username "secrets" and dock handle "secrets-hq" stay as they are so existing
+ * databases keep their rows; only the copy shown to people uses the Mercury name.
+ */
 export async function seed(log: (m: string) => void) {
   let bot = await db.one<{ id: string }>(`SELECT id FROM users WHERE username = $1`, [BOT_USERNAME]);
   if (!bot) {
     const id = uuid();
     const hash = await hashPassword(randomBytes(24).toString("hex"));
     await db.query(
-      `INSERT INTO users (id, username, password_hash, display_name, about, is_bot, accent) VALUES ($1, $2, $3, 'Secrets', $4, true, '#7c5cff')
+      `INSERT INTO users (id, username, password_hash, display_name, about, is_bot, accent) VALUES ($1, $2, $3, 'Mercury', $4, true, '#FE711D')
        ON CONFLICT (username) DO NOTHING`,
-      [id, BOT_USERNAME, hash, "The official Secrets account."],
+      [id, BOT_USERNAME, hash, "The Mercury team."],
     );
     bot = await db.one(`SELECT id FROM users WHERE username = $1`, [BOT_USERNAME]);
     log("seeded bot user @secrets");
@@ -40,12 +42,12 @@ export async function seed(log: (m: string) => void) {
   const dockId = uuid();
   const channels = await db.tx(async (q) => {
     await q.query(
-      `INSERT INTO docks (id, name, handle, description, visibility, owner_id, invite_code) VALUES ($1, 'Secrets HQ', $2, $3, 'public', $4, $5)`,
-      [dockId, DEFAULT_DOCK_HANDLE, "The official home of Secrets. Meet people, share feedback, hear what's new.", botId, token(6)],
+      `INSERT INTO docks (id, name, handle, description, visibility, owner_id, invite_code) VALUES ($1, 'Mercury', $2, $3, 'public', $4, $5)`,
+      [dockId, DEFAULT_DOCK_HANDLE, "The public dock for everyone on Mercury. Meet people, share feedback, hear what is new.", botId, token(6)],
     );
     await q.query(`INSERT INTO dock_members (dock_id, user_id, role) VALUES ($1, $2, 'owner')`, [dockId, botId]);
-    const general = await createChannel(q, dockId, "general", "Say hi 👋", botId, 0);
-    const ann = await createChannel(q, dockId, "announcements", "News from the Secrets team", botId, 1);
+    const general = await createChannel(q, dockId, "general", "Say hello", botId, 0);
+    const ann = await createChannel(q, dockId, "announcements", "News from the Mercury team", botId, 1);
     return { general, ann };
   });
   for (const [ch, text] of [
@@ -62,10 +64,10 @@ export async function seed(log: (m: string) => void) {
   }
   // Existing users (e.g. seeded on an older DB) join too.
   await db.query(`INSERT INTO dock_members (dock_id, user_id) SELECT $1, id FROM users WHERE is_bot = false ON CONFLICT DO NOTHING`, [dockId]);
-  log("seeded dock Secrets HQ (#general, #announcements)");
+  log("seeded dock Mercury (#general, #announcements)");
 }
 
-/** The @secrets bot opens a DM with every new user. */
+/** The house account opens a direct message with every new user. */
 export async function welcomeDm(userId: string, name: string) {
   if (!botId) return;
   const key = [botId, userId].sort().join(":");
@@ -75,7 +77,7 @@ export async function welcomeDm(userId: string, name: string) {
     await q.query(`INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2), ($1, $3) ON CONFLICT DO NOTHING`, [id, botId, userId]);
   });
   const conv = await db.one<{ id: string }>(`SELECT id FROM conversations WHERE dm_key = $1`, [key]);
-  const text = `Hey ${name}, welcome to Secrets 🤫\n\nThis is your space. Find friends with search, start a group, or hop into Secrets HQ to meet everyone.`;
+  const text = `Hi ${name}, welcome to Mercury.\n\nFind people with search, start a group, or open the Mercury dock to meet everyone.`;
   const { ciphertext, nonce } = sealBody({ text });
   const r = await db.query(
     `INSERT INTO messages (id, conversation_id, sender_id, device_id, ciphertext, nonce, client_msg_id) VALUES ($1,$2,$3,'server',$4,$5,$6)
