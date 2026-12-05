@@ -64,3 +64,11 @@ describe("config", () => {
     expect(problems({ NODE_ENV: "staging" }).join()).toMatch(/NODE_ENV/);
   });
 });
+
+describe("feature flags", () => {
+  it("read FEATURE_* variables; email verification defaults on only in production", () => {
+    expect(loadConfig({}).features.emailVerification).toBe(false);
+    expect(loadConfig(prod).features.emailVerification).toBe(true);
+    expect(loadConfig({ FEATURE_EXPERIMENTAL: "1", FEATURE_CALLS: "0" }).features).toMatchObject({ experimental: true, calls: false });
+  });
+});

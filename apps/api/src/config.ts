@@ -4,6 +4,7 @@
  */
 import path from "node:path";
 import { z } from "zod";
+import { flagsFromEnv, type FeatureFlags } from "@secrets/shared";
 
 export const DEV_JWT_SECRET = "mercury-dev-secret-change-me";
 /** Secrets that must never be used in production (old and new dev defaults, the .env.example value). */
@@ -82,6 +83,8 @@ export interface Config {
   refreshReuseGraceS: number;
   /** Expose GET /v1/dev/outbox (console mailer outbox). Never in production. */
   devOutbox: boolean;
+  /** UX feature flags from FEATURE_* variables, served at GET /v1/config. Never used for authorization. */
+  features: FeatureFlags;
 }
 
 export class ConfigError extends Error {
@@ -182,6 +185,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     maxUploadBytes: e.MAX_UPLOAD_BYTES,
     refreshReuseGraceS: e.REFRESH_REUSE_GRACE_S,
     devOutbox: !isProd && (e.DEV_OUTBOX || mailerKind === "console"),
+    features: flagsFromEnv({ ...source, NODE_ENV: e.NODE_ENV }),
   };
 }
 

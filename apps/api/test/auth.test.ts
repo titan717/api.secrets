@@ -457,3 +457,12 @@ describe("http hygiene", () => {
     expect(r.headers["x-request-id"]).toBe("trace-12345678");
   });
 });
+
+describe("GET /v1/config", () => {
+  it("serves feature flags without auth", async () => {
+    const r = await app.inject({ url: "/v1/config" });
+    expect(r.statusCode).toBe(200);
+    expect(Object.keys(r.json().features).sort()).toEqual(["ai", "attachments", "calls", "docks", "emailVerification", "experimental"]);
+    expect(r.json().features.experimental).toBe(false);
+  });
+});

@@ -5,6 +5,7 @@ import cookie from "@fastify/cookie";
 import multipart from "@fastify/multipart";
 import websocket from "@fastify/websocket";
 import swagger from "@fastify/swagger";
+import { z } from "zod";
 import { serializerCompiler, validatorCompiler, jsonSchemaTransform, hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
 import { config, setConfig, type Config } from "./config.js";
 import { db, initDb, pingDb } from "./db/index.js";
@@ -153,6 +154,27 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   // ---- probes ----------------------------------------------------------------
   app.get("/health", { schema: { hide: true } }, async () => ({ ok: true as const, db: db.kind, redis: redisStatus(), version: VERSION }));
+
+  // Public UX flags for the client boot. Not an authorization source.
+  const Flag = z.boolean();
+  app.get(
+    "/v1/config",
+    {
+      schema: {
+        tags: ["meta"],
+        summary: "Feature flags for the client. Public; for UX only.",
+        response: {
+          200: z.object({
+            features: z.object({ calls: Flag, ai: Flag, docks: Flag, attachments: Flag, emailVerification: Flag, experimental: Flag }),
+          }),
+        },
+      },
+    },
+    async (_req, reply) => {
+      reply.header("cache-control", "public, max-age=60");
+      return { features: config.features };
+    },
+  );
 
   app.get("/ready", { schema: { hide: true } }, async (_req, reply) => {
     const dbOk = await pingDb();

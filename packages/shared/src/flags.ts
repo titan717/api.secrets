@@ -25,7 +25,7 @@ const isOn = (v: string | undefined) => v === "1" || v === "true" || v === "on" 
 
 function flag(env: Record<string, string | undefined>, name: string, fallback: boolean): boolean {
   const raw = env[`FEATURE_${name.toUpperCase()}`];
-  return raw === undefined ? fallback : isOn(raw);
+  return raw === undefined || raw.trim() === "" ? fallback : isOn(raw.trim().toLowerCase());
 }
 
 export function flagsFromEnv(env: Record<string, string | undefined> = {}): FeatureFlags {

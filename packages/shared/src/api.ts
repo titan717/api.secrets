@@ -4,6 +4,7 @@
  */
 import type { Conversation, Dock, DockMember, DockRole, DockVisibility, MessageView, User, Channel, Onboarding } from "./types";
 import type { MessageEnvelope, Attachment } from "./envelope";
+import type { FeatureFlags } from "./flags";
 
 /** Auth routes live in ./auth (AuthRoutes, contract v2). */
 export interface Routes {
@@ -57,5 +58,6 @@ export interface Routes {
   "DELETE /v1/docks/:id/channels/:channelId": { res: { ok: true } };
 
   "GET /health": { res: { ok: true; db: string; redis: string } };
+  "GET /v1/config": { res: { features: FeatureFlags } };
   "GET /ready": { res: { ok: boolean; checks: Record<string, { ok: boolean; detail?: string }> } };
 }
