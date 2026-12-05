@@ -32,6 +32,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     items: [
       { kind: "new", title: "Plugins for agents", body: "Agents → Plugins sets up Cursor, Codex, OpenCode, Antigravity and Claude Code with one script that installs what they need. It also connects GitHub with your own token and talks to an Android phone over USB, right from the browser.", href: "/ai/plugins" },
       { kind: "new", title: "A calmer Mercury", body: "A new light look called Voxel Serenity: soft sky, frosted panels, chunky pixel icons and a Home screen that gathers your messages, runs and docks in one place.", href: "/home" },
+      { kind: "improved", title: "Docks, Activity and Settings redrawn", body: "Docks get tinted covers and a Join that pops, Activity groups what is new with a bell that rings until you have looked, and Settings has a profile card and icon nav. Calls and sign-in match too.", href: "/docks" },
       { kind: "improved", title: "Messages feel softer", body: "Rounder bubbles, a tactile composer and clearer rows in the list, so long threads are easier to scan.", href: "/chats" },
       { kind: "new", title: "Sign in with email or username", body: "Use whichever you remember. Forgot your password? A reset link now lands in your inbox.", href: "/settings/account" },
       { kind: "new", title: "Grace runs on your key", body: "Add an OpenRouter or Gemini key in Agents settings. Replies stream straight from the model, and the key stays on your device.", href: "/ai" },
