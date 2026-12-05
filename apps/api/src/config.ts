@@ -33,6 +33,16 @@ export const config = {
   exposeDevTokens: !isProd && env.EXPOSE_DEV_TOKENS !== "0",
   /** Lock an account for 15 minutes after this many wrong passwords in a row. */
   maxFailedLogins: Number(env.MAX_FAILED_LOGINS ?? 10),
+  /** Supabase project. URL + service role key turn on Supabase Auth and Storage (see lib/supabase.ts). */
+  supabase: {
+    url: env.SUPABASE_URL?.trim().replace(/\/+$/, "") || null,
+    serviceKey: env.SUPABASE_SERVICE_ROLE_KEY?.trim() || null,
+    /** Public anon key, used for password checks. Falls back to the service key. */
+    anonKey: env.SUPABASE_ANON_KEY?.trim() || null,
+    /** Project JWT secret: lets supabase-js access tokens call the API directly. */
+    jwtSecret: env.SUPABASE_JWT_SECRET?.trim() || null,
+    bucket: env.SUPABASE_BUCKET?.trim() || "attachments",
+  },
   ai: {
     /** Optional server-side keys. Users can always bring their own per request. */
     openrouterKey: env.OPENROUTER_API_KEY?.trim() || null,
@@ -47,5 +57,6 @@ export function productionProblems(): string[] {
   if (!isProd) return [];
   const p: string[] = [];
   if (config.jwtSecret === DEV_JWT_SECRET || config.jwtSecret.length < 32) p.push("JWT_SECRET must be set to a random string of at least 32 characters");
+  if (!!env.SUPABASE_URL !== !!env.SUPABASE_SERVICE_ROLE_KEY) p.push("Set both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, or neither");
   return p;
 }

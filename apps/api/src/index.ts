@@ -1,6 +1,7 @@
 import { config, DEV_JWT_SECRET, productionProblems } from "./config.js";
 import { initDb, db } from "./db/index.js";
-import { migrate } from "./db/migrations.js";
+import { lockTablesForSupabase, migrate } from "./db/migrations.js";
+import { sbEnsureBucket, supabaseOn } from "./lib/supabase.js";
 import { seed } from "./db/seed.js";
 import { initBus } from "./modules/realtime/bus.js";
 import { buildApp } from "./app.js";
@@ -19,6 +20,11 @@ async function main() {
   log.info(`database: ${db.kind}${db.kind === "pglite" ? ` (${config.pgliteDir})` : ""}`);
   await migrate(db, (m) => log.info(m));
   await seed((m) => log.info(m));
+  if (supabaseOn()) {
+    log.info(`supabase: auth and storage via ${config.supabase.url}`);
+    await lockTablesForSupabase(db, (m) => log.info(m));
+    await sbEnsureBucket((m) => log.info(m)).catch((e) => log.warn(`supabase: storage bucket check failed (${e?.message ?? e})`));
+  }
   await initBus({ info: (m) => log.info(m), warn: (m) => log.warn(m) });
 
   await app.listen({ port: config.port, host: config.host });

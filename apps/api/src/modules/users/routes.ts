@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { db } from "../../db/index.js";
 import { badRequest, notFound, unauthorized, iso, forbidden } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
-import { requireAuth, normalizeUsername, verifyPassword } from "../auth/service.js";
+import { requireAuth, normalizeUsername } from "../auth/service.js";
+import { checkPassword, dropCredentials } from "../auth/credentials.js";
 import { onlineAmong, lastSeenOf, publish, profileAudience, dropDevice } from "../realtime/bus.js";
 import { closeConn } from "../realtime/ws.js";
 
@@ -73,8 +74,8 @@ export async function userRoutes(app: FastifyInstance) {
     if (req.auth.svc) throw forbidden("Service tokens cannot delete an account");
     const b = (req.body ?? {}) as any;
     if (typeof b.password !== "string") throw badRequest("password is required");
-    const row = await db.one<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [req.auth.id]);
-    if (!row || !(await verifyPassword(b.password, row.password_hash))) throw unauthorized("Wrong password");
+    if (!(await checkPassword(req.auth.id, b.password, req.log))) throw unauthorized("Wrong password");
+    await dropCredentials(req.auth.id);
     await db.query(
       `UPDATE users SET display_name = 'Deleted user', username = 'deleted_' || substr(id::text,1,8), password_hash = '!',
          email = NULL, email_verified_at = NULL, avatar_url = NULL, about = '', status = NULL, deleted_at = now() WHERE id = $1`,

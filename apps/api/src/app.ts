@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { supabaseOn } from "./lib/supabase.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -76,7 +77,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     return reply.code(500).send({ error: "internal", message: "Something went wrong" });
   });
 
-  app.get("/health", async () => ({ ok: true as const, db: db.kind, redis: redisStatus() }));
+  app.get("/health", async () => ({ ok: true as const, db: db.kind, redis: redisStatus(), auth: supabaseOn() ? "supabase" : "local" }));
 
   await app.register(authRoutes);
   await app.register(userRoutes);

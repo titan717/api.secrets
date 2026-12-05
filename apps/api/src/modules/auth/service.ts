@@ -3,7 +3,8 @@ import jwt from "jsonwebtoken";
 import type { FastifyRequest } from "fastify";
 import { config } from "../../config.js";
 import { db } from "../../db/index.js";
-import { unauthorized } from "../../lib/http.js";
+import { unauthorized, isUuid } from "../../lib/http.js";
+import { verifySupabaseJwt, type SbClaims } from "../../lib/supabase.js";
 
 export interface AuthUser {
   id: string;
@@ -58,6 +59,8 @@ export async function verifyToken(token: string | undefined | null): Promise<Aut
   try {
     claims = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"] }) as unknown as SessionClaims;
   } catch {
+    const sbc = verifySupabaseJwt(token);
+    if (sbc) return supabaseSession(sbc);
     throw unauthorized("Invalid or expired session");
   }
   if (!claims?.sub || !claims.did) throw unauthorized("Invalid session");
@@ -89,4 +92,25 @@ export function bearer(req: FastifyRequest): string | null {
 
 export async function requireAuth(req: FastifyRequest) {
   req.auth = await verifyToken(bearer(req));
+}
+
+/**
+ * A supabase-js access token. The Supabase session id doubles as the Mercury device id, so the
+ * session shows up under Devices and can be signed out like any other.
+ */
+async function supabaseSession(c: SbClaims): Promise<AuthUser> {
+  const u = await db.one<{ id: string; username: string; deleted_at: Date | null }>(
+    `SELECT id, username, deleted_at FROM users WHERE supabase_id = $1`,
+    [c.sub],
+  );
+  if (!u || u.deleted_at) throw unauthorized("No Mercury account for this Supabase user yet");
+  const did = isUuid(c.session_id) ? c.session_id : c.sub;
+  await db.query(
+    `INSERT INTO sessions (device_id, user_id, user_agent) VALUES ($1, $2, 'Supabase session') ON CONFLICT (device_id) DO NOTHING`,
+    [did, u.id],
+  );
+  const s = await db.one<{ user_id: string; revoked_at: Date | null }>(`SELECT user_id, revoked_at FROM sessions WHERE device_id = $1`, [did]);
+  if (!s || s.revoked_at || s.user_id !== u.id) throw unauthorized("Session has been signed out");
+  touch(did);
+  return { id: u.id, username: u.username, device_id: did, svc: false };
 }

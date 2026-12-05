@@ -3,8 +3,9 @@ import type { Session } from "@secrets/shared";
 import { db } from "../../db/index.js";
 import { badRequest, conflict, unauthorized, uuid, str, notFound, iso, forbidden, HttpError } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
-import { USERNAME_RE, normalizeUsername, hashPassword, verifyPassword, signSession, signService, requireAuth, bearer } from "./service.js";
+import { USERNAME_RE, normalizeUsername, verifyPassword, signSession, signService, requireAuth, bearer } from "./service.js";
 import { issueToken, consumeToken } from "./tokens.js";
+import { checkPassword, discardCredentials, markEmailVerified, newCredentials, setPassword } from "./credentials.js";
 import { joinDefaultDocks } from "../docks/service.js";
 import { dropDevice } from "../realtime/bus.js";
 import { closeConn } from "../realtime/ws.js";
@@ -95,13 +96,15 @@ export async function authRoutes(app: FastifyInstance) {
     const email = validateEmail(b.email);
     const birthday = validateBirthday(b.birthday);
     if (email && (await db.one(`SELECT 1 FROM users WHERE lower(email) = $1`, [email]))) throw conflict("That email is already in use", "email_taken");
+    if (await db.one(`SELECT 1 FROM users WHERE username = $1`, [username])) throw conflict("That username is taken", "username_taken");
     const id = uuid();
-    const hash = await hashPassword(password);
+    const cred = await newCredentials({ id, username, email, password });
     try {
-      await db.query(`INSERT INTO users (id, username, password_hash, display_name, email, birthday) VALUES ($1, $2, $3, $4, $5, $6)`, [
-        id, username, hash, display_name, email, birthday,
+      await db.query(`INSERT INTO users (id, username, password_hash, supabase_id, display_name, email, birthday) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+        id, username, cred.password_hash, cred.supabase_id, display_name, email, birthday,
       ]);
     } catch (e: any) {
+      await discardCredentials(cred);
       if (e?.code === "23505" || /unique|duplicate/i.test(e?.message ?? "")) {
         if (/email/i.test(e?.constraint ?? "") || /users_email_uq/i.test(e?.message ?? "")) throw conflict("That email is already in use", "email_taken");
         throw conflict("That username is taken", "username_taken");
@@ -126,10 +129,10 @@ export async function authRoutes(app: FastifyInstance) {
     if (!ident || typeof b.password !== "string") throw badRequest("Username or email and password are required");
     const raw = ident.trim();
     const byEmail = raw.includes("@") && !raw.startsWith("@");
-    const u = await db.one<{ id: string; username: string; password_hash: string; is_bot: boolean; deleted_at: Date | null; failed_logins: number; locked_until: Date | null }>(
+    const u = await db.one<{ id: string; username: string; is_bot: boolean; deleted_at: Date | null; failed_logins: number; locked_until: Date | null }>(
       byEmail
-        ? `SELECT id, username, password_hash, is_bot, deleted_at, failed_logins, locked_until FROM users WHERE lower(email) = $1`
-        : `SELECT id, username, password_hash, is_bot, deleted_at, failed_logins, locked_until FROM users WHERE username = $1`,
+        ? `SELECT id, username, is_bot, deleted_at, failed_logins, locked_until FROM users WHERE lower(email) = $1`
+        : `SELECT id, username, is_bot, deleted_at, failed_logins, locked_until FROM users WHERE username = $1`,
       [byEmail ? raw.toLowerCase() : normalizeUsername(raw)],
     );
     const wrong = byEmail ? "Wrong email or password" : "Wrong username or password";
@@ -141,7 +144,7 @@ export async function authRoutes(app: FastifyInstance) {
       const mins = Math.ceil((new Date(u.locked_until).getTime() - Date.now()) / 60000);
       throw new HttpError(423, "locked", `Too many wrong passwords. Try again in ${mins} minute${mins === 1 ? "" : "s"}, or reset your password.`);
     }
-    if (!(await verifyPassword(b.password, u.password_hash))) {
+    if (!(await checkPassword(u.id, b.password, req.log))) {
       const n = (u.failed_logins ?? 0) + 1;
       await db.query(
         `UPDATE users SET failed_logins = $2, locked_until = CASE WHEN $4::int >= $3::int THEN now() + interval '15 minutes' ELSE locked_until END WHERE id = $1`,
@@ -201,6 +204,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (typeof b.token !== "string" || !b.token) throw badRequest("token is required");
     const userId = await consumeToken(b.token, "verify");
     await db.query(`UPDATE users SET email_verified_at = now() WHERE id = $1`, [userId]);
+    await markEmailVerified(userId);
     return { ok: true as const, verified: true as const };
   });
 
@@ -226,8 +230,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (typeof b.token !== "string" || !b.token) throw badRequest("token is required");
     const password = validatePassword(b.password);
     const userId = await consumeToken(b.token, "reset");
-    const hash = await hashPassword(password);
-    await db.query(`UPDATE users SET password_hash = $1, failed_logins = 0, locked_until = NULL WHERE id = $2`, [hash, userId]);
+    await setPassword(userId, password);
     const revoked = await db.query<{ device_id: string }>(
       `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL RETURNING device_id`,
       [userId],
@@ -240,12 +243,10 @@ export async function authRoutes(app: FastifyInstance) {
     if (req.auth.svc) throw forbidden("Service tokens cannot change passwords");
     const b = (req.body ?? {}) as any;
     if (typeof b.current_password !== "string") throw badRequest("current_password is required");
-    const current = await db.one<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [req.auth.id]);
-    if (!current || !(await verifyPassword(b.current_password, current.password_hash))) throw unauthorized("Wrong password");
+    if (!(await checkPassword(req.auth.id, b.current_password, req.log))) throw unauthorized("Wrong password");
     const newPassword = validatePassword(b.new_password);
     if (newPassword === b.current_password) throw badRequest("Pick a password you haven't used here", "same_password");
-    const hash = await hashPassword(newPassword);
-    await db.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [hash, req.auth.id]);
+    await setPassword(req.auth.id, newPassword);
     const revoked = await db.query<{ device_id: string }>(
       `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND device_id <> $2 AND revoked_at IS NULL RETURNING device_id`,
       [req.auth.id, req.auth.device_id],

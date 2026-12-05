@@ -307,6 +307,15 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 CREATE INDEX IF NOT EXISTS ai_usage_user_idx ON ai_usage (user_id, created_at DESC);
 `,
   },
+  {
+    id: "011_supabase",
+    sql: `
+ALTER TABLE users ADD COLUMN IF NOT EXISTS supabase_id uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS users_supabase_id_uq ON users (supabase_id) WHERE supabase_id IS NOT NULL;
+ALTER TABLE attachments ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE attachments ALTER COLUMN data DROP NOT NULL;
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {
@@ -329,4 +338,17 @@ function splitSql(sql: string): string[] {
     .split(/;\s*\n/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/**
+ * On Supabase, every table in public gets row level security with no policies, so the anon and
+ * authenticated roles see nothing through PostgREST. The API connects as the owner and bypasses it.
+ */
+export async function lockTablesForSupabase(db: Db, log: (m: string) => void): Promise<void> {
+  if (db.kind !== "postgres") return;
+  const rows = await db.query<{ tablename: string }>(
+    `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND NOT rowsecurity`,
+  );
+  for (const r of rows) await db.exec(`ALTER TABLE public."${r.tablename.replace(/"/g, '""')}" ENABLE ROW LEVEL SECURITY`);
+  if (rows.length) log(`supabase: row level security on for ${rows.length} tables`);
 }
