@@ -377,6 +377,14 @@ UPDATE users SET display_name = 'Deleted user', username = 'deleted_' || substr(
   WHERE NOT is_bot AND deleted_at IS NULL AND (username LIKE 'e2e\\_%' OR username ~ '^bn[0-9]+$')
 `,
   },
+  {
+    id: "016_mercury_brand",
+    sql: `
+UPDATE users SET avatar_url = 'https://secretsgg.vercel.app/brand/logo-mark.png', banner = 'preset:orbit', accent = '#6a4cf0'
+  WHERE is_bot AND username = 'mercury';
+UPDATE docks SET icon_url = 'https://secretsgg.vercel.app/brand/logo-mark.png' WHERE handle = 'mercury-hq' AND icon_url IS NULL;
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {
