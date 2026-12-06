@@ -18,6 +18,7 @@ import { conversationRoutes } from "./modules/conversations/routes.js";
 import { messageRoutes } from "./modules/messages/routes.js";
 import { dockRoutes } from "./modules/docks/routes.js";
 import { attachmentRoutes } from "./modules/attachments/routes.js";
+import { gifRoutes } from "./modules/gifs/routes.js";
 import { realtimeRoutes, cloudRealtimeRoutes } from "./modules/realtime/ws.js";
 import { flushBroadcasts, cloudRealtimeOn } from "./modules/realtime/cloud.js";
 import { momentRoutes } from "./modules/moments/routes.js";
@@ -135,6 +136,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(messageRoutes);
   await app.register(dockRoutes);
   await app.register(attachmentRoutes);
+  await app.register(gifRoutes);
   await app.register(realtimeRoutes);
   await app.register(cloudRealtimeRoutes);
   await app.register(momentRoutes);

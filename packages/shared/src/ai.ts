@@ -31,6 +31,19 @@ export interface AiChatRequest {
   tools_enabled: { github: boolean; secrets: boolean };
   auto_approve: boolean;
   secrets_api_url?: string;
+  /**
+   * Tools the app runs itself (it can read end-to-end encrypted chats and send encrypted
+   * messages). The service streams `client_tool` and waits for POST /v1/chat/:runId/result.
+   */
+  client_tools?: AiClientTool[];
+}
+
+export interface AiClientTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  /** Changes something: the user approves it first unless auto-approve is on. */
+  writes?: boolean;
 }
 
 export type AiStreamEvent =
@@ -40,6 +53,8 @@ export type AiStreamEvent =
   | { type: "tool_call"; call_id: string; name: string; args: unknown; writes: boolean }
   | { type: "confirm_required"; call_id: string; name: string; args: unknown }
   | { type: "tool_result"; call_id: string; name: string; result: unknown; denied?: boolean }
+  /** Run this app tool and POST its result to /v1/chat/:runId/result { call_id, result }. */
+  | { type: "client_tool"; call_id: string; name: string; args: unknown }
   | { type: "step"; step: number; max_steps: number }
   | { type: "done"; reason: "complete" | "step_limit" | "stopped" }
   | { type: "error"; message: string }

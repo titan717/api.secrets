@@ -5,7 +5,7 @@ import { requireAuth, verifyToken, bearer } from "../auth/service.js";
 import { badRequest } from "../../lib/http.js";
 import { mailEnabled } from "../../lib/mail.js";
 import { config } from "../../config.js";
-import { CHANGELOG } from "./changelog.js";
+import { CHANGELOG, isUnseen } from "./changelog.js";
 
 export async function metaRoutes(app: FastifyInstance) {
   /** Public: server features for UX gating. Authorization always happens per route. */
@@ -35,7 +35,7 @@ export async function metaRoutes(app: FastifyInstance) {
         /* signed-out view */
       }
     }
-    const entries = CHANGELOG.map((e) => ({ ...e, unseen: tok ? !seen || e.id > seen : false }));
+    const entries = CHANGELOG.map((e, i) => ({ ...e, unseen: tok ? isUnseen(i, e.id, seen) : false }));
     return { entries, latest: CHANGELOG[0]?.id ?? null, seen, unseen: entries.filter((e) => e.unseen).length };
   });
 

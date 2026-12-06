@@ -190,4 +190,62 @@ describe("ai", () => {
     expect(r.status).toBe(401);
     expect(r.body.error).toBe("missing_key");
   });
+  it("echoes Gemini thought signatures and runs app tools", async () => {
+    const t = (await call("POST", "/v1/auth/signup", { accept_tos: true, username: "aisig", password: "secrets123" })).body.token;
+    const realFetch = globalThis.fetch;
+    const bodies: any[] = [];
+    const sse = (chunks: unknown[]) =>
+      new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    (globalThis as any).fetch = async (url: string, init: any) => {
+      if (!String(url).includes("/chat/completions")) return realFetch(url, init);
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      if (bodies.length === 1)
+        return sse([
+          { choices: [{ delta: { tool_calls: [{ id: "c1", type: "function", function: { name: "list_tasks", arguments: "{}" }, extra_content: { google: { thought_signature: "SIG1" } } }] } }] },
+          { choices: [{ delta: { tool_calls: [{ id: "c2", type: "function", function: { name: "app_ping", arguments: "{}" } }] } }] },
+        ]);
+      return sse([{ choices: [{ delta: { content: "done" } }] }]);
+    };
+    try {
+      const { activeRunIds } = await import("../src/modules/ai/routes.js");
+      const run = app.inject({
+        method: "POST",
+        url: "/ai/v1/chat",
+        headers: { authorization: `Bearer ${t}`, "x-provider-key": "k" },
+        payload: {
+          provider: "gemini",
+          model: "gemini-3-flash",
+          agent_mode: true,
+          tools_enabled: { github: false, secrets: true },
+          auto_approve: false,
+          effort: { level: "low" },
+          messages: [{ role: "user", content: "hi" }],
+          client_tools: [{ name: "app_ping", description: "ping", parameters: { type: "object", properties: {} } }],
+        },
+      });
+      let runId: string | undefined;
+      for (let i = 0; i < 100 && !runId; i++) {
+        await new Promise((r) => setTimeout(r, 30));
+        runId = activeRunIds()[0];
+      }
+      expect(runId).toBeTruthy();
+      for (let i = 0; i < 100 && bodies.length < 1; i++) await new Promise((r) => setTimeout(r, 30));
+      await new Promise((r) => setTimeout(r, 200));
+      const posted = await call("POST", `/ai/v1/chat/${runId}/result`, { call_id: "c2", result: { pong: true } }, t);
+      expect(posted.status).toBe(200);
+      const res = await run;
+      expect(res.body).toContain('"type":"client_tool"');
+      expect(res.body).toContain('"type":"done"');
+      const second = bodies[1];
+      const assistant = second.messages.find((m: any) => m.role === "assistant" && m.tool_calls);
+      expect(assistant.tool_calls).toHaveLength(2);
+      expect(assistant.tool_calls[0].extra_content.google.thought_signature).toBe("SIG1");
+      const toolMsg = second.messages.find((m: any) => m.role === "tool" && m.tool_call_id === "c2");
+      expect(JSON.parse(toolMsg.content)).toEqual({ pong: true });
+      expect(bodies[0].tools.some((x: any) => x.function.name === "app_ping")).toBe(true);
+    } finally {
+      (globalThis as any).fetch = realFetch;
+    }
+  }, 20_000);
 });

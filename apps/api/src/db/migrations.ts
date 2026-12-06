@@ -396,6 +396,21 @@ UPDATE users SET display_name = 'Deleted user', username = 'deleted_' || substr(
   WHERE NOT is_bot AND deleted_at IS NULL AND (username LIKE 'e2e\\_%' OR username ~ '^bn[0-9]+$')
 `,
   },
+  {
+    id: "018_ai_pending",
+    sql: `
+CREATE TABLE IF NOT EXISTS ai_pending (
+  run_id text NOT NULL,
+  call_id text NOT NULL,
+  user_id uuid NOT NULL,
+  kind text NOT NULL,
+  payload jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (run_id, call_id, kind)
+);
+CREATE INDEX IF NOT EXISTS ai_pending_created_idx ON ai_pending (created_at)
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {

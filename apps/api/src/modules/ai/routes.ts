@@ -27,9 +27,49 @@ const aiLimit = limiter(30, 60_000); // chats per user per minute
 interface Run {
   userId: string;
   ctrl: AbortController;
-  pending: Map<string, (approve: boolean) => void>;
+  pending: Map<string, (value: any) => void>;
 }
 const runs = new Map<string, Run>();
+
+/**
+ * Approvals and app-tool results are written to ai_pending so they reach the run even when
+ * the follow-up request lands on a different serverless instance than the stream.
+ */
+async function putPending(runId: string, callId: string, userId: string, kind: "confirm" | "result", payload: unknown) {
+  await db.query(
+    `INSERT INTO ai_pending (run_id, call_id, user_id, kind, payload) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (run_id, call_id, kind) DO NOTHING`,
+    [runId.slice(0, 80), callId.slice(0, 200), userId, kind, JSON.stringify(payload ?? null)],
+  );
+  const local = runs.get(runId)?.pending.get(`${kind}:${callId}`);
+  if (local) local(payload as any);
+}
+
+function waitPending<T>(run: Run, runId: string, callId: string, kind: "confirm" | "result", ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let done = false;
+    const finish = (v: T) => {
+      if (done) return;
+      done = true;
+      clearInterval(poll);
+      clearTimeout(timer);
+      run.pending.delete(`${kind}:${callId}`);
+      run.ctrl.signal.removeEventListener("abort", onAbort);
+      resolve(v);
+    };
+    const onAbort = () => finish(fallback);
+    run.pending.set(`${kind}:${callId}`, (v: any) => finish(v as T));
+    run.ctrl.signal.addEventListener("abort", onAbort);
+    const poll = setInterval(async () => {
+      const row = await db
+        .one<{ payload: any }>(`SELECT payload FROM ai_pending WHERE run_id = $1 AND call_id = $2 AND kind = $3 AND user_id = $4`, [runId, callId, kind, run.userId])
+        .catch(() => null);
+      if (row) finish((typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) as T);
+    }, 400);
+    const timer = setTimeout(() => finish(fallback), ms);
+    (timer as any).unref?.();
+  });
+}
 
 function keyFor(provider: Provider, req: FastifyRequest): string | null {
   const h = req.headers["x-provider-key"];
@@ -64,7 +104,8 @@ function upstreamMessage(status: number, body: string): string {
 const SYSTEM = `You are Grace, the assistant inside Mercury, a quiet messaging app with direct messages, Docks (communities with channels), notes and tasks.
 Be warm, brief and concrete. Use Markdown sparingly: short paragraphs, lists only when they help.
 When tools are available, use them to read the user's own conversations, notes and tasks before answering questions about them.
-Never claim to have sent a message: draft_message only prepares a draft the user approves.`;
+When the user asks you to message someone, use send_message: it really sends, after the user approves the exact text (unless they turned on auto-approve). Say plainly when something was sent or declined.
+Use remember when the user tells you something durable about themselves or asks you to remember; never store secrets or passwords.`;
 
 export async function aiRoutes(app: FastifyInstance) {
   app.get("/ai/health", async () => ({
@@ -96,13 +137,20 @@ export async function aiRoutes(app: FastifyInstance) {
   });
 
   app.post("/ai/v1/chat/:runId/confirm", { preHandler: requireAuth }, async (req) => {
-    const run = runs.get((req.params as any).runId);
     const b = (req.body ?? {}) as { call_id?: string; approve?: boolean };
-    if (!run || run.userId !== req.auth.id) throw new HttpError(404, "not_found", "That run has finished.");
-    const resolve = typeof b.call_id === "string" ? run.pending.get(b.call_id) : undefined;
-    if (!resolve) throw new HttpError(404, "not_found", "Nothing is waiting for that approval.");
-    run.pending.delete(b.call_id!);
-    resolve(!!b.approve);
+    if (typeof b.call_id !== "string" || !b.call_id) throw badRequest("call_id is required");
+    const local = runs.get((req.params as any).runId);
+    if (local && local.userId !== req.auth.id) throw new HttpError(404, "not_found", "That run has finished.");
+    await putPending((req.params as any).runId, b.call_id, req.auth.id, "confirm", !!b.approve);
+    return { ok: true as const };
+  });
+
+  app.post("/ai/v1/chat/:runId/result", { preHandler: requireAuth, bodyLimit: 512 * 1024 }, async (req) => {
+    const b = (req.body ?? {}) as { call_id?: string; result?: unknown };
+    if (typeof b.call_id !== "string" || !b.call_id) throw badRequest("call_id is required");
+    const local = runs.get((req.params as any).runId);
+    if (local && local.userId !== req.auth.id) throw new HttpError(404, "not_found", "That run has finished.");
+    await putPending((req.params as any).runId, b.call_id, req.auth.id, "result", b.result ?? null);
     return { ok: true as const };
   });
 
@@ -145,6 +193,20 @@ async function streamRun(req: FastifyRequest, reply: FastifyReply, body: AiChatR
   const maxSteps = Math.min(40, Math.max(1, body.effort?.maxSteps ?? (level === "custom" ? 10 : EFFORT_STEPS[level]) ?? 10));
   const reasoning = level === "custom" ? "medium" : EFFORT_REASONING[level];
   const useTools = !!body.agent_mode && body.tools_enabled?.secrets !== false;
+  const clientTools = new Map(
+    (Array.isArray(body.client_tools) ? body.client_tools : [])
+      .filter((t) => t && typeof t.name === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(t.name))
+      .slice(0, 40)
+      .map((t) => [t.name, t]),
+  );
+  // App tools win over server tools with the same name (they can read and send encrypted chats).
+  const tools = [
+    ...TOOLS.filter((t) => !clientTools.has(t.function.name)),
+    ...[...clientTools.values()].map((t) => ({
+      type: "function" as const,
+      function: { name: t.name, description: String(t.description ?? "").slice(0, 1000), parameters: t.parameters ?? { type: "object", properties: {} } },
+    })),
+  ];
 
   const messages: any[] = [
     { role: "system", content: [SYSTEM, body.system_prompt?.slice(0, 8000)].filter(Boolean).join("\n\n") },
@@ -162,7 +224,7 @@ async function streamRun(req: FastifyRequest, reply: FastifyReply, body: AiChatR
         model: body.model,
         messages,
         stream: true,
-        ...(useTools ? { tools: TOOLS, tool_choice: "auto" } : {}),
+        ...(useTools ? { tools, tool_choice: "auto" } : {}),
       };
       if (provider === "openrouter") {
         payload.usage = { include: true };
@@ -227,6 +289,7 @@ async function streamRun(req: FastifyRequest, reply: FastifyReply, body: AiChatR
     clearInterval(beat);
     runs.delete(runId);
     for (const r of run.pending.values()) r(false);
+    db.query(`DELETE FROM ai_pending WHERE run_id = $1 OR created_at < now() - interval '1 day'`, [runId]).catch(() => {});
     if (totals.input || totals.output)
       db.query(`INSERT INTO ai_usage (id, user_id, provider, model, tokens_in, tokens_out) VALUES ($1,$2,$3,$4,$5,$6)`, [
         uuid(), req.auth.id, provider, body.model.slice(0, 200), totals.input, totals.output,
@@ -238,7 +301,19 @@ async function streamRun(req: FastifyRequest, reply: FastifyReply, body: AiChatR
   /** Runs any tool calls the model asked for. Returns true when the model should go again. */
   async function afterStep(out: StepOut): Promise<boolean> {
     if (!out.toolCalls.length) return false;
-    messages.push({ role: "assistant", content: out.text || null, tool_calls: out.toolCalls.map((t) => ({ id: t.id, type: "function", function: { name: t.name, arguments: t.args } })) });
+    // Gemini 3 signs each function call; the signature (extra_content) must come back unchanged
+    // on the next turn or the API rejects it. OpenRouter carries the same in reasoning_details.
+    messages.push({
+      role: "assistant",
+      content: out.text || null,
+      ...(out.reasoningDetails.length ? { reasoning_details: out.reasoningDetails } : {}),
+      tool_calls: out.toolCalls.map((t) => ({
+        id: t.id,
+        type: "function",
+        function: { name: t.name, arguments: t.args || "{}" },
+        ...(t.extra ? { extra_content: t.extra } : {}),
+      })),
+    });
     for (const t of out.toolCalls) {
       let args: any = {};
       try {
@@ -246,16 +321,12 @@ async function streamRun(req: FastifyRequest, reply: FastifyReply, body: AiChatR
       } catch {
         args = {};
       }
-      const writes = isWriteTool(t.name);
+      const client = clientTools.get(t.name);
+      const writes = client ? !!client.writes : isWriteTool(t.name);
       send({ type: "tool_call", call_id: t.id, name: t.name, args, writes });
       if (writes && !body.auto_approve) {
         send({ type: "confirm_required", call_id: t.id, name: t.name, args });
-        const approve = await new Promise<boolean>((resolve) => {
-          run.pending.set(t.id, resolve);
-          setTimeout(() => {
-            if (run.pending.delete(t.id)) resolve(false);
-          }, 5 * 60_000).unref();
-        });
+        const approve = !!(await waitPending<boolean>(run, runId, t.id, "confirm", 5 * 60_000, false));
         if (!approve) {
           send({ type: "tool_result", call_id: t.id, name: t.name, result: { denied: true }, denied: true });
           messages.push({ role: "tool", tool_call_id: t.id, content: JSON.stringify({ denied: true, note: "The user declined this action." }) });
@@ -263,7 +334,13 @@ async function streamRun(req: FastifyRequest, reply: FastifyReply, body: AiChatR
         }
       }
       send({ type: "activity", label: activityLabel(t.name) });
-      const result = await runTool(t.name, args, req.auth.id).catch((e: any) => ({ error: e?.message ?? "Tool failed" }));
+      let result: unknown;
+      if (client) {
+        send({ type: "client_tool", call_id: t.id, name: t.name, args });
+        result = await waitPending<unknown>(run, runId, t.id, "result", 90_000, { error: "The app did not answer in time." });
+      } else {
+        result = await runTool(t.name, args, req.auth.id).catch((e: any) => ({ error: e?.message ?? "Tool failed" }));
+      }
       send({ type: "tool_result", call_id: t.id, name: t.name, result });
       messages.push({ role: "tool", tool_call_id: t.id, content: JSON.stringify(result).slice(0, 24_000) });
     }
@@ -292,7 +369,20 @@ function activityLabel(name: string) {
 
 interface StepOut {
   text: string;
-  toolCalls: { id: string; name: string; args: string }[];
+  toolCalls: { id: string; name: string; args: string; extra?: Record<string, unknown> }[];
+  reasoningDetails: unknown[];
+}
+
+/** Deep-merge streamed extra_content fragments (thought_signature arrives once, usually whole). */
+function mergeExtra(a: Record<string, any> | undefined, b: unknown): Record<string, any> | undefined {
+  if (!b || typeof b !== "object") return a;
+  const out: Record<string, any> = { ...(a ?? {}) };
+  for (const [k, v] of Object.entries(b as Record<string, any>)) {
+    if (v && typeof v === "object" && !Array.isArray(v)) out[k] = mergeExtra(out[k], v);
+    else if (typeof v === "string" && typeof out[k] === "string" && k !== "thought_signature") out[k] += v;
+    else out[k] = v;
+  }
+  return out;
 }
 
 async function consume(
@@ -306,7 +396,8 @@ async function consume(
   let buf = "";
   let text = "";
   let thinking = false;
-  const calls = new Map<number, { id: string; name: string; args: string }>();
+  const calls = new Map<number, { id: string; name: string; args: string; extra?: Record<string, unknown> }>();
+  const reasoningDetails: unknown[] = [];
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -331,6 +422,7 @@ async function consume(
       }
       const d = j.choices?.[0]?.delta;
       if (!d) continue;
+      if (Array.isArray(d.reasoning_details)) reasoningDetails.push(...d.reasoning_details);
       const r = d.reasoning ?? d.reasoning_content;
       if (typeof r === "string" && r) {
         thinking = true;
@@ -346,14 +438,20 @@ async function consume(
         send({ type: "text", delta: d.content });
       }
       for (const tc of d.tool_calls ?? []) {
-        const idx = tc.index ?? 0;
-        const cur = calls.get(idx) ?? { id: tc.id ?? `call_${uuid().slice(0, 8)}`, name: "", args: "" };
+        // Gemini can stream parallel calls without an index; a new id means a new call.
+        let idx: number = typeof tc.index === "number" ? tc.index : Math.max(0, calls.size - 1);
+        if (typeof tc.index !== "number" && tc.id && calls.get(idx)?.id && calls.get(idx)!.id !== tc.id) idx = calls.size;
+        const cur: { id: string; name: string; args: string; extra?: Record<string, unknown> } = calls.get(idx) ?? { id: tc.id ?? `call_${uuid().slice(0, 8)}`, name: "", args: "" };
         if (tc.id) cur.id = tc.id;
         if (tc.function?.name) cur.name += tc.function.name;
         if (tc.function?.arguments) cur.args += tc.function.arguments;
+        if (tc.extra_content) cur.extra = mergeExtra(cur.extra, tc.extra_content);
         calls.set(idx, cur);
       }
     }
   }
-  return { text, toolCalls: [...calls.values()].filter((c) => c.name) };
+  return { text, toolCalls: [...calls.values()].filter((c) => c.name), reasoningDetails };
 }
+
+/** Test hook: ids of runs streaming on this instance. */
+export const activeRunIds = () => [...runs.keys()];
