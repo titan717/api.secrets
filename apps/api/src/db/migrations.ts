@@ -385,6 +385,17 @@ UPDATE users SET avatar_url = 'https://secretsgg.vercel.app/brand/logo-mark.png'
 UPDATE docks SET icon_url = 'https://secretsgg.vercel.app/brand/logo-mark.png' WHERE handle = 'mercury-hq' AND icon_url IS NULL;
 `,
   },
+  {
+    id: "017_remove_test_accounts_again",
+    sql: `
+UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL AND user_id IN (
+  SELECT id FROM users WHERE NOT is_bot AND deleted_at IS NULL AND (username LIKE 'e2e\\_%' OR username ~ '^bn[0-9]+$')
+);
+UPDATE users SET display_name = 'Deleted user', username = 'deleted_' || substr(id::text,1,8), password_hash = '!',
+  email = NULL, email_verified_at = NULL, avatar_url = NULL, banner = NULL, about = '', status = NULL, supabase_id = NULL, deleted_at = now()
+  WHERE NOT is_bot AND deleted_at IS NULL AND (username LIKE 'e2e\\_%' OR username ~ '^bn[0-9]+$')
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {

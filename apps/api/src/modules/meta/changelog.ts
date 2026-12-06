@@ -24,6 +24,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-W50",
+    date: "2026-12-07",
+    version: "0.5.0",
+    title: "Private by default, and Mercury at night",
+    summary: "Direct messages and groups are now end-to-end encrypted. Friends come first, profiles can move, Mercury has a night theme, a new logo and a Mac app.",
+    items: [
+      { kind: "new", title: "End-to-end encrypted chats", body: "Messages in DMs and groups are locked on your device and only open on the devices of the people in the chat. Not even Mercury can read them. Compare the safety code in chat info to be sure nobody is in the middle.", href: "/chats" },
+      { kind: "new", title: "Friend requests", body: "Send a request by @username and message once they accept. Requests wait for you in Activity, where you can accept or decline them.", href: "/activity" },
+      { kind: "new", title: "Night theme", body: "Settings, Appearance switches between Day, Night or your device setting. Night is an ink-violet sky with the same frosted panels.", href: "/settings/appearance" },
+      { kind: "new", title: "Animated banners", body: "Six moving covers for your profile: Aurora, Starfield, Lava lamp, Tide, Equalizer and Orbit. They hold still when you prefer less motion.", href: "/settings/profile" },
+      { kind: "new", title: "Connections", body: "Show what you are listening to on Spotify and link GitHub, YouTube, Twitch, X, Instagram, TikTok, Reddit, Steam, Bluesky, LinkedIn or your website on your profile. You choose which ones people see.", href: "/settings/connections" },
+      { kind: "new", title: "Mercury for Mac", body: "A universal app for Apple silicon and Intel joins Windows, Linux and Android. Every app updates itself on Mondays and shows you what changed.", href: "/settings/preferences" },
+      { kind: "new", title: "Add people to a group", body: "Open a group's info and choose Add people to bring in more friends.", href: "/chats" },
+      { kind: "new", title: "A new look for Mercury", body: "A new pixel logo based on the Mercury symbol, and the official @mercury account to welcome you, answer questions and share news.", href: "/u/mercury" },
+      { kind: "improved", title: "Check for updates any time", body: "Settings, Preferences has a Check for updates button, so you don't have to wait for Monday.", href: "/settings/preferences" },
+      { kind: "improved", title: "Clear Terms at sign-up", body: "New accounts tick a box to accept the Terms and Privacy Policy, with links to read both first." },
+      { kind: "fixed", title: "Your Gemini model sticks", body: "Picking a model like Gemini 3.5 Flash in Agents settings is saved and used. Retired models are swapped out automatically.", href: "/ai" },
+    ],
+  },
+  {
     id: "2026-W49",
     date: "2026-11-30",
     version: "0.4.0",
