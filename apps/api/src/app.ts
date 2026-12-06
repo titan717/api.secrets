@@ -6,7 +6,6 @@ import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import websocket from "@fastify/websocket";
-import fastifyStatic from "@fastify/static";
 import { config, isProd } from "./config.js";
 import { db } from "./db/index.js";
 import { HttpError } from "./lib/http.js";
@@ -29,6 +28,7 @@ import { metaRoutes } from "./modules/meta/routes.js";
 import { aiRoutes } from "./modules/ai/routes.js";
 
 function findWebDist(): string | null {
+  if (process.env.VERCEL) return null;
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     config.webDist,
@@ -102,6 +102,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   const webDist = findWebDist();
   if (webDist && config.serveWeb !== "0") {
     app.log.info(`serving web client from ${webDist}`);
+    // Loaded lazily: serverless hosts never serve the web build and the plugin pulls ESM-only deps.
+    const { default: fastifyStatic } = await import("@fastify/static");
     await app.register(fastifyStatic, { root: webDist, prefix: "/", wildcard: false, index: ["index.html"] });
     app.setNotFoundHandler((req, reply) => {
       const url = req.raw.url ?? "/";
