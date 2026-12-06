@@ -329,6 +329,12 @@ CREATE TABLE IF NOT EXISTS user_secrets (
 );
 `,
   },
+  {
+    id: "013_profile_banner",
+    sql: `
+ALTER TABLE users ADD COLUMN IF NOT EXISTS banner text;
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {

@@ -21,7 +21,7 @@ export interface Routes {
 
   "GET /v1/me": { res: User };
   "PATCH /v1/me": {
-    body: Partial<Pick<User, "display_name" | "about" | "avatar_url" | "accent" | "status" | "profile_visibility">>;
+    body: Partial<Pick<User, "display_name" | "about" | "avatar_url" | "banner" | "accent" | "status" | "profile_visibility">>;
     res: User;
   };
   "DELETE /v1/me": { body: { password: string }; res: { ok: true } };

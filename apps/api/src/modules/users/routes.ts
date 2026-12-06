@@ -38,11 +38,16 @@ export async function userRoutes(app: FastifyInstance) {
       set("display_name", b.display_name.trim());
     }
     if (b.about !== undefined) {
-      if (typeof b.about !== "string" || b.about.length > 160) throw badRequest("about must be at most 160 characters");
+      if (typeof b.about !== "string" || b.about.length > 280) throw badRequest("about must be at most 280 characters");
       set("about", b.about);
     }
     const avatar = optUrl(b.avatar_url, "avatar_url");
     if (avatar !== undefined) set("avatar_url", avatar);
+    if (b.banner !== undefined) {
+      if (b.banner === null || b.banner === "") set("banner", null);
+      else if (typeof b.banner === "string" && /^preset:[a-z0-9-]{1,24}$/.test(b.banner)) set("banner", b.banner);
+      else set("banner", optUrl(b.banner, "banner"));
+    }
     if (b.accent !== undefined) {
       if (b.accent !== null && (typeof b.accent !== "string" || b.accent.length > 32)) throw badRequest("accent must be a short string or null");
       set("accent", b.accent || null);
@@ -78,7 +83,7 @@ export async function userRoutes(app: FastifyInstance) {
     await dropCredentials(req.auth.id);
     await db.query(
       `UPDATE users SET display_name = 'Deleted user', username = 'deleted_' || substr(id::text,1,8), password_hash = '!',
-         email = NULL, email_verified_at = NULL, avatar_url = NULL, about = '', status = NULL, deleted_at = now() WHERE id = $1`,
+         email = NULL, email_verified_at = NULL, avatar_url = NULL, banner = NULL, about = '', status = NULL, deleted_at = now() WHERE id = $1`,
       [req.auth.id],
     );
     const revoked = await db.query<{ device_id: string }>(

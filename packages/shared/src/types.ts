@@ -7,6 +7,8 @@ export interface User {
   about: string;
   avatar_url: string | null;
   accent: string | null;
+  /** Profile cover: a preset ("preset:<id>") or an image URL. */
+  banner?: string | null;
   /** Presence note (<= 80 chars). */
   status?: string | null;
   profile_visibility?: "public" | "contacts" | "private";
