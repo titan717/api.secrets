@@ -56,12 +56,6 @@ export async function sendMessage(
   const body = opts.system ? openBody({ ciphertext: String(input.ciphertext), nonce: null }) : validateEnvelope(input);
   const clientMsgId = input.client_msg_id as string;
 
-  const existing = await db.one(`SELECT ${MSG_COLS} FROM messages m WHERE m.sender_id = $1 AND m.client_msg_id = $2`, [senderId, clientMsgId]);
-  if (existing) {
-    if (existing.conversation_id !== a.conv.id) throw badRequest("client_msg_id already used in another conversation", "duplicate_client_msg_id");
-    return { message: (await messageViews([existing]))[0], created: false };
-  }
-
   let replyTo: string | null = null;
   if (body.reply_to) {
     if (!isUuid(body.reply_to)) throw badRequest("reply_to must be a message id");
@@ -79,23 +73,27 @@ export async function sendMessage(
     [id, a.conv.id, senderId, deviceId, input.ciphertext, (input.nonce as string) ?? null, clientMsgId, replyTo],
   );
   if (!rows.length) {
-    // Lost a race with a concurrent retry of the same client_msg_id.
-    const again = await db.one(`SELECT ${MSG_COLS} FROM messages m WHERE m.sender_id = $1 AND m.client_msg_id = $2`, [senderId, clientMsgId]);
-    return { message: (await messageViews([again]))[0], created: false };
+    // A retry of a message we already have (idempotent on sender + client_msg_id).
+    const existing = await db.one(`SELECT ${MSG_COLS} FROM messages m WHERE m.sender_id = $1 AND m.client_msg_id = $2`, [senderId, clientMsgId]);
+    if (existing.conversation_id !== a.conv.id) throw badRequest("client_msg_id already used in another conversation", "duplicate_client_msg_id");
+    return { message: (await messageViews([existing]))[0], created: false };
   }
   const row = rows[0];
-  await db.query(`UPDATE conversations SET last_message_at = $2 WHERE id = $1`, [a.conv.id, row.created_at]);
-  await db.query(
-    `INSERT INTO read_state (conversation_id, user_id, last_read_message_id, last_read_seq) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (conversation_id, user_id) DO UPDATE SET last_read_message_id = EXCLUDED.last_read_message_id,
-       last_read_seq = EXCLUDED.last_read_seq, updated_at = now() WHERE read_state.last_read_seq < EXCLUDED.last_read_seq`,
-    [a.conv.id, senderId, row.id, row.seq],
-  );
-  const message = (await messageViews([row]))[0];
-  const audience = await conversationAudience(a.conv.id);
+  // Delivery first: build the view and find the audience together, publish, then do the
+  // bookkeeping. The recipient doesn't wait on read state or list ordering.
+  const [message, audience] = await Promise.all([messageViews([row]).then((v) => v[0]), conversationAudience(a.conv.id)]);
   // Sender's other devices get msg.new too; the sending device gets msg.ack.
   publish(audience.filter((u) => u !== senderId), { t: "msg.new", message });
   publish([senderId], { t: "msg.new", message }, deviceId);
+  await Promise.all([
+    db.query(`UPDATE conversations SET last_message_at = $2 WHERE id = $1`, [a.conv.id, row.created_at]),
+    db.query(
+      `INSERT INTO read_state (conversation_id, user_id, last_read_message_id, last_read_seq) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (conversation_id, user_id) DO UPDATE SET last_read_message_id = EXCLUDED.last_read_message_id,
+         last_read_seq = EXCLUDED.last_read_seq, updated_at = now() WHERE read_state.last_read_seq < EXCLUDED.last_read_seq`,
+      [a.conv.id, senderId, row.id, row.seq],
+    ),
+  ]);
   await messageNotifications(a.conv.id, senderId, audience, body.text ?? "").catch(() => {});
   return { message, created: true };
 }
