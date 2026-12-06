@@ -2,6 +2,8 @@ import fs from "node:fs";
 import { supabaseOn } from "./lib/supabase.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cookieOnly } from "./modules/auth/service.js";
+import { integrationRoutes, callRoutes } from "./modules/integrations/routes.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -40,6 +42,22 @@ function findWebDist(): string | null {
   return candidates.find((p) => fs.existsSync(path.join(p, "index.html"))) ?? null;
 }
 
+const cookieOrigins = () =>
+  new Set(
+    [...(process.env.COOKIE_ORIGINS ?? "https://secretsgg.vercel.app").split(","), ...config.corsOrigin]
+      .map((s) => s.trim().replace(/\/+$/, ""))
+      .filter((s) => s && s !== "*"),
+  );
+
+function sameHost(origin: string, req: { headers: Record<string, unknown> }): boolean {
+  try {
+    const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
+    return new URL(origin).host === host.split(",")[0].trim();
+  } catch {
+    return false;
+  }
+}
+
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: config.logLevel },
@@ -51,11 +69,24 @@ export async function buildApp(): Promise<FastifyInstance> {
     origin: config.corsOrigin.includes("*") ? true : config.corsOrigin,
     credentials: true,
     methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["content-type", "authorization", "x-secrets-token", "x-provider-key", "x-github-token"],
+    allowedHeaders: ["content-type", "authorization", "x-secrets-token", "x-provider-key", "x-github-token", "x-mx-csrf", "x-mx-session", "x-device-id"],
     exposedHeaders: ["x-run-id", "retry-after"],
   });
   await app.register(multipart, { limits: { fileSize: config.maxUploadBytes, files: 1 } });
   await app.register(websocket, { options: { maxPayload: 256 * 1024 } });
+
+  // CSRF: a request authenticated only by the session cookie must prove it came from our own
+  // scripts. Browsers won't let another site add a custom header without a CORS preflight, and
+  // the Origin, when present, has to be one we serve.
+  app.addHook("onRequest", async (req, reply) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return;
+    if (!cookieOnly(req)) return;
+    const origin = req.headers.origin;
+    const okOrigin = !origin || cookieOrigins().has(origin) || sameHost(origin, req);
+    if (!okOrigin || req.headers["x-mx-csrf"] !== "1") {
+      return reply.code(403).send({ error: "csrf", message: "This request didn't come from Mercury" });
+    }
+  });
 
   app.addHook("onSend", async (_req, reply, payload) => {
     // Serverless: frames published while handling this request must leave before the function freezes.
@@ -98,6 +129,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(friendRoutes);
   await app.register(metaRoutes);
   await app.register(aiRoutes);
+  await app.register(integrationRoutes);
+  await app.register(callRoutes);
 
   const webDist = findWebDist();
   if (webDist && config.serveWeb !== "0") {

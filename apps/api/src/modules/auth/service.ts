@@ -5,6 +5,7 @@ import { config } from "../../config.js";
 import { db } from "../../db/index.js";
 import { unauthorized, isUuid } from "../../lib/http.js";
 import { verifySupabaseJwt, type SbClaims } from "../../lib/supabase.js";
+import { sessionCookie } from "../../lib/cookie.js";
 
 export interface AuthUser {
   id: string;
@@ -87,7 +88,15 @@ export function bearer(req: FastifyRequest): string | null {
   if (h && /^bearer /i.test(h)) return h.slice(7).trim();
   const x = req.headers["x-secrets-token"];
   if (typeof x === "string" && x) return x;
-  return null;
+  return sessionCookie(req);
+}
+
+/** True when the request is authenticated only by the session cookie (no explicit header). */
+export function cookieOnly(req: FastifyRequest): boolean {
+  const h = req.headers.authorization;
+  if (h && /^bearer /i.test(h)) return false;
+  if (typeof req.headers["x-secrets-token"] === "string" && req.headers["x-secrets-token"]) return false;
+  return !!sessionCookie(req);
 }
 
 export async function requireAuth(req: FastifyRequest) {

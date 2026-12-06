@@ -316,6 +316,19 @@ ALTER TABLE attachments ADD COLUMN IF NOT EXISTS storage_key text;
 ALTER TABLE attachments ALTER COLUMN data DROP NOT NULL;
 `,
   },
+  {
+    id: "012_user_secrets",
+    sql: `
+CREATE TABLE IF NOT EXISTS user_secrets (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind text NOT NULL,
+  sealed text NOT NULL,
+  meta jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, kind)
+);
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {

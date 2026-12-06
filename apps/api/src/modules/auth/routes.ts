@@ -3,7 +3,9 @@ import type { Session } from "@secrets/shared";
 import { db } from "../../db/index.js";
 import { badRequest, conflict, unauthorized, uuid, str, notFound, iso, forbidden, HttpError } from "../../lib/http.js";
 import { userView, USER_COLS } from "../../lib/views.js";
-import { USERNAME_RE, normalizeUsername, verifyPassword, signSession, signService, requireAuth, bearer } from "./service.js";
+import { USERNAME_RE, normalizeUsername, verifyPassword, signSession, signService, requireAuth, bearer, cookieOnly } from "./service.js";
+import { setSessionCookie, clearSessionCookie, wantsCookie } from "../../lib/cookie.js";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { issueToken, consumeToken } from "./tokens.js";
 import { checkPassword, discardCredentials, markEmailVerified, newCredentials, setPassword } from "./credentials.js";
 import { joinDefaultDocks } from "../docks/service.js";
@@ -86,6 +88,17 @@ async function createSession(userId: string, username: string, userAgent: string
   return { token: signSession({ sub: userId, username, did: device_id }), user: userView(row, true), device_id };
 }
 
+/**
+ * Cookie clients get the session as an HttpOnly cookie and no token in the body, so nothing a
+ * script can read ever holds it. Bearer clients (native, CLI, tests) keep the token.
+ */
+function deliver<T extends { token: string }>(req: FastifyRequest, reply: FastifyReply, s: T): Omit<T, "token"> & { token?: string; session: "cookie" | "bearer" } {
+  if (!wantsCookie(req)) return { ...s, session: "bearer" };
+  setSessionCookie(reply, s.token);
+  const { token: _t, ...rest } = s;
+  return { ...rest, session: "cookie" };
+}
+
 export async function authRoutes(app: FastifyInstance) {
   app.post("/v1/auth/signup", async (req, reply) => {
     authLimit(`signup:${req.ip}`);
@@ -119,10 +132,10 @@ export async function authRoutes(app: FastifyInstance) {
       void mailVerify(email, display_name, dev_token, req.log);
     }
     reply.code(201);
-    return { ...(await createSession(id, username, req.headers["user-agent"])), ...dev(dev_token) };
+    return { ...deliver(req, reply, await createSession(id, username, req.headers["user-agent"])), ...dev(dev_token) };
   });
 
-  app.post("/v1/auth/login", async (req) => {
+  app.post("/v1/auth/login", async (req, reply) => {
     authLimit(`login:${req.ip}`);
     const b = (req.body ?? {}) as any;
     const ident = typeof b.identifier === "string" ? b.identifier : typeof b.username === "string" ? b.username : typeof b.email === "string" ? b.email : null;
@@ -153,7 +166,7 @@ export async function authRoutes(app: FastifyInstance) {
       throw unauthorized(wrong);
     }
     if (u.failed_logins || u.locked_until) await db.query(`UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1`, [u.id]);
-    return createSession(u.id, u.username, req.headers["user-agent"]);
+    return deliver(req, reply, await createSession(u.id, u.username, req.headers["user-agent"]));
   });
 
   app.get("/v1/auth/email-available", async (req) => {
@@ -165,10 +178,29 @@ export async function authRoutes(app: FastifyInstance) {
     return { available: !row };
   });
 
-  app.post("/v1/auth/logout", { preHandler: requireAuth }, async (req) => {
+  app.post("/v1/auth/logout", { preHandler: requireAuth }, async (req, reply) => {
     await db.query(`UPDATE sessions SET revoked_at = now() WHERE device_id = $1`, [req.auth.device_id]);
     dropDevice(req.auth.device_id, closeConn);
+    clearSessionCookie(reply);
     return { ok: true as const };
+  });
+
+  /** Clear the cookie even when the session is already gone (e.g. revoked from another device). */
+  app.post("/v1/auth/cookie/clear", async (_req, reply) => {
+    clearSessionCookie(reply);
+    return { ok: true as const };
+  });
+
+  /**
+   * One-time upgrade for builds that kept a bearer token in localStorage: send it once as a
+   * header, get the same session back as an HttpOnly cookie, then forget the token.
+   */
+  app.post("/v1/auth/cookie", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.auth.svc) throw unauthorized("Service tokens can't become sessions");
+    const t = bearer(req);
+    if (!t) throw unauthorized();
+    setSessionCookie(reply, t);
+    return { ok: true as const, session: "cookie" as const };
   });
 
   app.get("/v1/auth/username-available", async (req) => {
@@ -183,7 +215,8 @@ export async function authRoutes(app: FastifyInstance) {
   app.get("/v1/auth/session", { preHandler: requireAuth }, async (req) => {
     const row = await db.one(`SELECT ${USER_COLS} FROM users u WHERE u.id = $1`, [req.auth.id]);
     if (!row) throw unauthorized("Session has been signed out");
-    return { user: userView(row, true), device_id: req.auth.device_id, token: bearer(req) };
+    if (cookieOnly(req)) return { user: userView(row, true), device_id: req.auth.device_id, session: "cookie" as const };
+    return { user: userView(row, true), device_id: req.auth.device_id, token: bearer(req), session: "bearer" as const };
   });
 
   app.post("/v1/auth/resend-verification", { preHandler: requireAuth }, async (req) => {

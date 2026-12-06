@@ -27,6 +27,7 @@ const presenceFrame = (user_id: string, online: boolean, last_seen: string | nul
   ({ t: "presence", user_id, online, last_seen });
 
 const typingSeen = new Map<string, number>();
+const CALL_KINDS = new Set(["invite", "ringing", "accept", "decline", "busy", "offer", "answer", "ice", "hangup", "media"]);
 
 /** One client frame, shared by the WebSocket and the HTTP transport (POST /v1/rt/frame). */
 export async function handleClientFrame(user: AuthUser, f: ClientFrame, send: (f: ServerFrame) => void): Promise<void> {
@@ -60,6 +61,18 @@ export async function handleClientFrame(user: AuthUser, f: ClientFrame, send: (f
     case "react":
       await react(user.id, f.message_id, f.emoji, !!f.on);
       return;
+    case "call.signal": {
+      if (typeof f.call_id !== "string" || f.call_id.length > 64 || !CALL_KINDS.has(f.kind)) return send({ t: "error", message: "Bad call signal" });
+      const a = await access(f.conversation_id, user.id, "write");
+      const audience = (await conversationAudience(a.conv.id)).filter((u) => u !== user.id);
+      const targets = f.to ? audience.filter((u) => u === f.to) : audience;
+      if (!targets.length) return;
+      // Echo to my other devices too, so they stop ringing when this one answers.
+      const frame: ServerFrame = { t: "call.signal", conversation_id: a.conv.id, call_id: f.call_id, from: user.id, from_device: user.device_id, to: f.to, kind: f.kind, media: f.media, data: f.data };
+      publish(targets, frame);
+      if (f.kind === "accept" || f.kind === "decline" || f.kind === "hangup") publish([user.id], frame, user.device_id);
+      return;
+    }
     default:
       return send({ t: "error", message: `Unknown frame type` });
   }
