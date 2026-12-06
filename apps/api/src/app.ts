@@ -113,6 +113,20 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.get("/health", async () => ({ ok: true as const, db: db.kind, redis: redisStatus(), auth: supabaseOn() ? "supabase" : "local", realtime: cloudRealtimeOn() ? "supabase" : "ws", host: process.env.VERCEL ? "vercel" : "server" }));
 
+  // Web Vitals beacons from the app (LCP, INP, CLS, FCP, TTFB). Logged as one JSON line each so
+  // Vercel log drains can chart them; nothing is stored and no user id is attached.
+  app.post("/v1/vitals", { bodyLimit: 4096 }, async (req, reply) => {
+    let body: any = req.body;
+    if (typeof body === "string") {
+      try { body = JSON.parse(body); } catch { body = null; }
+    }
+    const list = Array.isArray(body?.m) ? body.m.slice(0, 10) : [];
+    for (const m of list) {
+      if (typeof m?.n !== "string" || typeof m?.v !== "number") continue;
+      console.info(JSON.stringify({ vital: m.n.slice(0, 8), value: Math.round(m.v * 1000) / 1000, rating: String(m.r ?? "").slice(0, 20), path: String(body.p ?? "").slice(0, 80) }));
+    }
+    return reply.code(204).send();
+  });
   await app.register(authRoutes);
   await app.register(userRoutes);
   await app.register(conversationRoutes);
