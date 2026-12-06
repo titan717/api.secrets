@@ -4,7 +4,7 @@ import type { DockRole } from "@secrets/shared";
 
 export const HANDLE_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 export const CHANNEL_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-export const DEFAULT_DOCK_HANDLE = "secrets-hq";
+export const DEFAULT_DOCK_HANDLE = "mercury-hq";
 
 export const normalizeChannelName = (raw: unknown): string => {
   if (typeof raw !== "string") throw badRequest("name is required");

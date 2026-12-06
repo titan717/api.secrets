@@ -21,7 +21,26 @@ export interface MessageBody {
   text?: string;
   reply_to?: string | null; // message id
   attachments?: Attachment[];
-  kind?: "text" | "system";
+  kind?: "text" | "system" | "e2e";
+  /** kind "e2e": end-to-end encrypted payload. Only members' devices can open it. */
+  e2e?: E2EPayload;
+  /** kind "e2e": user ids mentioned, so the server can notify without reading the text. */
+  mentions?: string[];
+}
+
+/**
+ * End-to-end encrypted body (v1). The real MessageBody (text, attachments) is AES-256-GCM
+ * encrypted with a random message key. That key is wrapped once per member with a key derived
+ * (ECDH P-256 + HKDF-SHA256) from the sender's and that member's identity keys.
+ */
+export interface E2EPayload {
+  v: 1;
+  /** Sender identity key id. */
+  sk: string;
+  iv: string;
+  ct: string;
+  /** user id -> { k: recipient key id, iv, w: wrapped message key } (base64url). */
+  keys: Record<string, { k: string; iv: string; w: string }>;
 }
 
 export interface Attachment {

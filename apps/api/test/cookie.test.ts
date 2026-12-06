@@ -40,7 +40,7 @@ afterAll(async () => {
 describe("cookie sessions", () => {
   let jar = "";
   it("signup in cookie mode sets an HttpOnly cookie and returns no token", async () => {
-    const r = await call("POST", "/v1/auth/signup", { username: "cora", password: "secrets123" }, { "x-mx-session": "cookie" });
+    const r = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "cora", password: "secrets123" }, { "x-mx-session": "cookie" });
     expect(r.status).toBe(201);
     expect(r.body.token).toBeUndefined();
     expect(r.body.session).toBe("cookie");
@@ -109,9 +109,11 @@ describe("github integration", () => {
 
 describe("calls", () => {
   it("relays call signals to conversation members only and serves ICE", async () => {
-    const a = await call("POST", "/v1/auth/signup", { username: "callera", password: "secrets123" });
-    const b = await call("POST", "/v1/auth/signup", { username: "callerb", password: "secrets123" });
+    const a = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "callera", password: "secrets123" });
+    const b = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "callerb", password: "secrets123" });
     const ha = { authorization: `Bearer ${a.body.token}` };
+    await call("POST", "/v1/friends", { user_id: b.body.user.id }, ha);
+    await call("POST", "/v1/friends", { user_id: a.body.user.id }, { authorization: `Bearer ${b.body.token}` });
     const dm = await call("POST", "/v1/conversations/dm", { user_id: b.body.user.id }, ha);
     expect(dm.status).toBeLessThan(300);
     const ok = await call("POST", "/v1/rt/frame", { t: "call.signal", conversation_id: dm.body.id, call_id: "c1", kind: "invite", media: "video" }, ha);
@@ -119,7 +121,7 @@ describe("calls", () => {
     expect(ok.body.frames).toEqual([]);
     const bad = await call("POST", "/v1/rt/frame", { t: "call.signal", conversation_id: dm.body.id, call_id: "c1", kind: "nope" }, ha);
     expect(bad.body.frames[0].t).toBe("error");
-    const c = await call("POST", "/v1/auth/signup", { username: "callerc", password: "secrets123" });
+    const c = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "callerc", password: "secrets123" });
     const stranger = await call("POST", "/v1/rt/frame", { t: "call.signal", conversation_id: dm.body.id, call_id: "c1", kind: "invite" }, { authorization: `Bearer ${c.body.token}` });
     expect(stranger.status).toBeGreaterThanOrEqual(400);
     const ice = await call("GET", "/v1/calls/ice", undefined, ha);

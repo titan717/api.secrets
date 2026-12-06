@@ -6,6 +6,7 @@ import { publish, conversationAudience } from "../realtime/bus.js";
 import { notify } from "../notifications/service.js";
 import { access, memberIds } from "../conversations/service.js";
 import { sendLimit } from "../../lib/rate.js";
+import { assertCanDm } from "../friends/service.js";
 
 const MAX_CIPHERTEXT = 64 * 1024;
 const MAX_TEXT = 8000;
@@ -25,11 +26,27 @@ function validateEnvelope(i: SendInput) {
     throw badRequest("client_msg_id is required (<= 128 chars)");
   const body = openBody({ ciphertext: i.ciphertext, nonce: (i.nonce as string) ?? null });
   if (body.kind === "system") throw badRequest("System messages can't be sent by clients");
+  if (body.kind === "e2e") return validateE2E(body);
   if (body.text !== undefined && typeof body.text !== "string") throw badRequest("text must be a string");
   if ((body.text?.length ?? 0) > MAX_TEXT) throw badRequest(`Messages are limited to ${MAX_TEXT} characters`, "too_large");
   const hasAttachments = Array.isArray(body.attachments) && body.attachments.length > 0;
   if (!body.text?.trim() && !hasAttachments) throw badRequest("Message is empty");
   if (hasAttachments && body.attachments!.length > 10) throw badRequest("At most 10 attachments per message");
+  return body;
+}
+
+const B64 = /^[A-Za-z0-9_-]{1,90000}$/;
+function validateE2E(body: ReturnType<typeof openBody>) {
+  const e = body.e2e as any;
+  if (!e || e.v !== 1 || typeof e.sk !== "string" || !B64.test(e.iv ?? "") || !B64.test(e.ct ?? "") || typeof e.keys !== "object" || !e.keys)
+    throw badRequest("Malformed encrypted message", "bad_e2e");
+  const recipients = Object.entries(e.keys);
+  if (!recipients.length || recipients.length > 256) throw badRequest("Encrypted message has no recipients", "bad_e2e");
+  for (const [uid, w] of recipients as [string, any][])
+    if (!isUuid(uid) || typeof w?.k !== "string" || !B64.test(w?.iv ?? "") || !B64.test(w?.w ?? "")) throw badRequest("Malformed encrypted message key", "bad_e2e");
+  if (body.mentions !== undefined && (!Array.isArray(body.mentions) || body.mentions.length > 50 || body.mentions.some((m) => !isUuid(m))))
+    throw badRequest("mentions must be user ids", "bad_e2e");
+  if (body.text !== undefined || body.attachments !== undefined) throw badRequest("Encrypted messages carry no plaintext", "bad_e2e");
   return body;
 }
 
@@ -53,6 +70,7 @@ export async function sendMessage(
   if (!opts.system) sendLimit(senderId);
   const a = await access(conversationId, senderId, "write");
   if (!opts.system) assertCanPost(a);
+  if (!opts.system && a.conv.kind === "dm") await assertCanDm(a.conv.id, senderId);
   const body = opts.system ? openBody({ ciphertext: String(input.ciphertext), nonce: null }) : validateEnvelope(input);
   const clientMsgId = input.client_msg_id as string;
 
@@ -94,13 +112,13 @@ export async function sendMessage(
       [a.conv.id, senderId, row.id, row.seq],
     ),
   ]);
-  await messageNotifications(a.conv.id, senderId, audience, body.text ?? "").catch(() => {});
+  await messageNotifications(a.conv.id, senderId, audience, body.text ?? "", body.mentions).catch(() => {});
   return { message, created: true };
 }
 
 
 /** Create in-app notifications for a new message (never includes message text). */
-async function messageNotifications(conversationId: string, senderId: string, audience: string[], text: string) {
+async function messageNotifications(conversationId: string, senderId: string, audience: string[], text: string, mentions?: string[]) {
   const recipients = audience.filter((u) => u !== senderId);
   if (!recipients.length) return;
   const sender = await db.one<{ display_name: string }>(`SELECT display_name FROM users WHERE id = $1`, [senderId]);
@@ -109,6 +127,11 @@ async function messageNotifications(conversationId: string, senderId: string, au
   // suppression (offline only) would make the WS smoke check impossible while a socket is open.
   for (const uid of recipients) {
     await notify({ userId: uid, kind: "message", title, body: "New message", actorId: senderId, conversationId }).catch(() => {});
+  }
+  if (mentions?.length) {
+    for (const uid of mentions.filter((m) => recipients.includes(m)))
+      await notify({ userId: uid, kind: "mention", title, body: "mentioned you", actorId: senderId, conversationId }).catch(() => {});
+    return;
   }
   if (!text.includes("@")) return;
   const users = await db.query<{ id: string; username: string }>(

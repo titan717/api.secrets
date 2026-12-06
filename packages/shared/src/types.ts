@@ -15,6 +15,8 @@ export interface User {
   /** Owner-only. */
   email?: string | null;
   email_verified?: boolean;
+  /** The official @mercury account (and other system accounts). */
+  official?: boolean;
   created_at: string;
 }
 

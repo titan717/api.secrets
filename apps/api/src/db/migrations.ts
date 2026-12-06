@@ -335,6 +335,48 @@ CREATE TABLE IF NOT EXISTS user_secrets (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banner text;
 `,
   },
+  {
+    id: "014_e2e_connections_tos",
+    sql: `
+CREATE TABLE IF NOT EXISTS user_keys (
+  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  key_id text NOT NULL,
+  public_key text NOT NULL,
+  backup jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS user_connections (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider text NOT NULL,
+  handle text,
+  url text,
+  visible boolean NOT NULL DEFAULT true,
+  verified boolean NOT NULL DEFAULT false,
+  meta jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, provider)
+);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tos_accepted_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tos_version text;
+UPDATE users SET username = 'mercury', display_name = 'Mercury', about = 'The official Mercury account. News, tips and help.'
+  WHERE username = 'secrets' AND is_bot AND NOT EXISTS (SELECT 1 FROM users WHERE username = 'mercury');
+UPDATE docks SET name = 'Mercury HQ', handle = 'mercury-hq', description = 'The official home of Mercury. Meet people, share feedback, hear what is new.'
+  WHERE handle = 'secrets-hq' AND NOT EXISTS (SELECT 1 FROM docks WHERE handle = 'mercury-hq');
+UPDATE channels SET topic = 'News from the Mercury team' WHERE topic = 'News from the Secrets team'
+`,
+  },
+  {
+    id: "015_remove_test_accounts",
+    sql: `
+UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL AND user_id IN (
+  SELECT id FROM users WHERE NOT is_bot AND deleted_at IS NULL AND (username LIKE 'e2e\\_%' OR username ~ '^bn[0-9]+$')
+);
+UPDATE users SET display_name = 'Deleted user', username = 'deleted_' || substr(id::text,1,8), password_hash = '!',
+  email = NULL, email_verified_at = NULL, avatar_url = NULL, banner = NULL, about = '', status = NULL, supabase_id = NULL, deleted_at = now()
+  WHERE NOT is_bot AND deleted_at IS NULL AND (username LIKE 'e2e\\_%' OR username ~ '^bn[0-9]+$')
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {

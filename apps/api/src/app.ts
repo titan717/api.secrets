@@ -26,6 +26,8 @@ import { taskRoutes } from "./modules/tasks/routes.js";
 import { vaultRoutes } from "./modules/vault/routes.js";
 import { notificationRoutes } from "./modules/notifications/routes.js";
 import { friendRoutes } from "./modules/friends/routes.js";
+import { e2eRoutes } from "./modules/e2e/routes.js";
+import { connectionRoutes } from "./modules/connections/routes.js";
 import { metaRoutes } from "./modules/meta/routes.js";
 import { aiRoutes } from "./modules/ai/routes.js";
 
@@ -141,6 +143,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(vaultRoutes);
   await app.register(notificationRoutes);
   await app.register(friendRoutes);
+  await app.register(e2eRoutes);
+  await app.register(connectionRoutes);
   await app.register(metaRoutes);
   await app.register(aiRoutes);
   await app.register(integrationRoutes);

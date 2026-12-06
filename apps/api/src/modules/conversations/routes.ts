@@ -7,6 +7,7 @@ import { publish, conversationAudience } from "../realtime/bus.js";
 import { access, memberIds, pushConversation } from "./service.js";
 import { markRead } from "../messages/service.js";
 import { notify } from "../notifications/service.js";
+import { assertFriends } from "../friends/service.js";
 
 const MAX_GROUP = 256;
 
@@ -51,6 +52,7 @@ export async function conversationRoutes(app: FastifyInstance) {
     if (!isUuid(other)) throw badRequest("user_id is required");
     if (other === req.auth.id) throw badRequest("You can't start a DM with yourself");
     if (!(await existingUsers([other])).length) throw notFound("User not found");
+    await assertFriends(req.auth.id, [other]);
     const key = [req.auth.id, other].sort().join(":");
     let conv = await db.one(`SELECT id FROM conversations WHERE dm_key = $1`, [key]);
     let created = false;
@@ -80,6 +82,7 @@ export async function conversationRoutes(app: FastifyInstance) {
     if (!title || title.length > 64) throw badRequest("title must be 1-64 characters");
     const requested = ids(b.member_ids ?? [], "member_ids").filter((x) => x !== req.auth.id);
     const members = await existingUsers(requested);
+    await assertFriends(req.auth.id, members);
     if (members.length + 1 > MAX_GROUP) throw badRequest(`Groups can have at most ${MAX_GROUP} members`);
     const id = uuid();
     await db.tx(async (q) => {
@@ -120,6 +123,7 @@ export async function conversationRoutes(app: FastifyInstance) {
     const requested = await existingUsers(ids((req.body as any)?.user_ids, "user_ids"));
     const current = new Set(await memberIds(a.conv.id));
     const toAdd = requested.filter((u) => !current.has(u));
+    await assertFriends(req.auth.id, toAdd);
     if (current.size + toAdd.length > MAX_GROUP) throw badRequest(`Groups can have at most ${MAX_GROUP} members`);
     for (const u of toAdd)
       await db.query(`INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [a.conv.id, u]);

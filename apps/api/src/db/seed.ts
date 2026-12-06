@@ -5,35 +5,40 @@ import { uuid, token } from "../lib/http.js";
 import { hashPassword } from "../modules/auth/service.js";
 import { createChannel, DEFAULT_DOCK_HANDLE } from "../modules/docks/service.js";
 
-export const BOT_USERNAME = "secrets";
+export const BOT_USERNAME = "mercury";
 export let botId = "";
 
-const WELCOME_GENERAL = `Welcome to Secrets HQ 👋
+const WELCOME_GENERAL = `Welcome to Mercury HQ.
 
-Your world. Your people. Your space.
+This is the public dock everyone joins on sign-up. Say hi, ask questions and share what you're making.
+• Send a friend request from someone's profile, then message them once they accept
+• Start a group with your friends from Messages
+• Make your own dock, public or private, for your crew`;
 
-This is a public dock everyone joins on signup. Say hi, ask questions, and explore:
-• Start a DM or a group from the chats tab
-• Create your own dock (public or private) for your crew
-• React, reply and share images in any conversation`;
+const WELCOME_ANNOUNCEMENTS = `News and updates from the Mercury team land here every week. Only dock admins can post in #announcements.`;
 
-const WELCOME_ANNOUNCEMENTS = `📣 Product news and updates from the Secrets team land here. Only dock admins can post in #announcements.`;
-
-/** First-boot seed: the "secrets" bot and the public "Secrets HQ" dock. Idempotent. */
+/** First-boot seed: the official @mercury account and the public "Mercury HQ" dock. Idempotent. */
 export async function seed(log: (m: string) => void) {
-  let bot = await db.one<{ id: string }>(`SELECT id FROM users WHERE username = $1`, [BOT_USERNAME]);
+  const findBot = () =>
+    db.one<{ id: string }>(`SELECT id FROM users WHERE is_bot AND username IN ($1, 'secrets') ORDER BY (username = $1) DESC LIMIT 1`, [BOT_USERNAME]);
+  let bot = await findBot();
   if (!bot) {
     const id = uuid();
     const hash = await hashPassword(randomBytes(24).toString("hex"));
     await db.query(
-      `INSERT INTO users (id, username, password_hash, display_name, about, is_bot, accent) VALUES ($1, $2, $3, 'Secrets', $4, true, '#7c5cff')
+      `INSERT INTO users (id, username, password_hash, display_name, about, is_bot, accent) VALUES ($1, $2, $3, 'Mercury', $4, true, '#6c4cf5')
        ON CONFLICT (username) DO NOTHING`,
-      [id, BOT_USERNAME, hash, "The official Secrets account."],
+      [id, BOT_USERNAME, hash, "The official Mercury account. News, tips and help."],
     );
-    bot = await db.one(`SELECT id FROM users WHERE username = $1`, [BOT_USERNAME]);
-    log("seeded bot user @secrets");
+    bot = await findBot();
+    log("seeded official account @mercury");
   }
   botId = bot!.id;
+  // Older databases: refresh the seeded welcome posts so they speak as Mercury.
+  for (const [cid, text] of [["seed-general", WELCOME_GENERAL], ["seed-announcements", WELCOME_ANNOUNCEMENTS]] as const) {
+    const { ciphertext } = sealBody({ text });
+    await db.query(`UPDATE messages SET ciphertext = $3 WHERE sender_id = $1 AND client_msg_id = $2 AND ciphertext NOT LIKE '%Mercury%'`, [botId, cid, ciphertext]).catch(() => {});
+  }
 
   const dock = await db.one(`SELECT id FROM docks WHERE handle = $1`, [DEFAULT_DOCK_HANDLE]);
   if (dock) return;
@@ -44,12 +49,12 @@ export async function seed(log: (m: string) => void) {
     const again = await q.query(`SELECT id FROM docks WHERE handle = $1`, [DEFAULT_DOCK_HANDLE]);
     if (again.length) return null;
     await q.query(
-      `INSERT INTO docks (id, name, handle, description, visibility, owner_id, invite_code) VALUES ($1, 'Secrets HQ', $2, $3, 'public', $4, $5)`,
-      [dockId, DEFAULT_DOCK_HANDLE, "The official home of Secrets. Meet people, share feedback, hear what's new.", botId, token(6)],
+      `INSERT INTO docks (id, name, handle, description, visibility, owner_id, invite_code) VALUES ($1, 'Mercury HQ', $2, $3, 'public', $4, $5)`,
+      [dockId, DEFAULT_DOCK_HANDLE, "The official home of Mercury. Meet people, share feedback, hear what is new.", botId, token(6)],
     );
     await q.query(`INSERT INTO dock_members (dock_id, user_id, role) VALUES ($1, $2, 'owner')`, [dockId, botId]);
-    const general = await createChannel(q, dockId, "general", "Say hi 👋", botId, 0);
-    const ann = await createChannel(q, dockId, "announcements", "News from the Secrets team", botId, 1);
+    const general = await createChannel(q, dockId, "general", "Say hi", botId, 0);
+    const ann = await createChannel(q, dockId, "announcements", "News from the Mercury team", botId, 1);
     return { general, ann };
   });
   if (!channels) return;
@@ -67,10 +72,10 @@ export async function seed(log: (m: string) => void) {
   }
   // Existing users (e.g. seeded on an older DB) join too.
   await db.query(`INSERT INTO dock_members (dock_id, user_id) SELECT $1, id FROM users WHERE is_bot = false ON CONFLICT DO NOTHING`, [dockId]);
-  log("seeded dock Secrets HQ (#general, #announcements)");
+  log("seeded dock Mercury HQ (#general, #announcements)");
 }
 
-/** The @secrets bot opens a DM with every new user. */
+/** The official @mercury account opens a DM with every new user and is their first friend. */
 export async function welcomeDm(userId: string, name: string) {
   if (!botId) return;
   const key = [botId, userId].sort().join(":");
@@ -80,7 +85,8 @@ export async function welcomeDm(userId: string, name: string) {
     await q.query(`INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2), ($1, $3) ON CONFLICT DO NOTHING`, [id, botId, userId]);
   });
   const conv = await db.one<{ id: string }>(`SELECT id FROM conversations WHERE dm_key = $1`, [key]);
-  const text = `Hey ${name}, welcome to Secrets 🤫\n\nThis is your space. Find friends with search, start a group, or hop into Secrets HQ to meet everyone.`;
+  await db.query(`INSERT INTO friends (user_id, friend_id) VALUES ($1, $2), ($2, $1) ON CONFLICT DO NOTHING`, [botId, userId]);
+  const text = `Hi ${name}, welcome to Mercury.\n\nFind people with search and send them a friend request. Once they accept you can message, call and start groups together. Your DMs and groups are end-to-end encrypted, so only the people in them can read them.\n\nMercury HQ is where everyone meets. Questions? Reply here any time.`;
   const { ciphertext, nonce } = sealBody({ text });
   const r = await db.query(
     `INSERT INTO messages (id, conversation_id, sender_id, device_id, ciphertext, nonce, client_msg_id) VALUES ($1,$2,$3,'server',$4,$5,$6)

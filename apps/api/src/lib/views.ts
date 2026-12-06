@@ -4,7 +4,7 @@ import { db } from "../db/index.js";
 import { iso } from "./http.js";
 
 export const USER_COLS =
-  "u.id, u.username, u.display_name, u.about, u.avatar_url, u.banner, u.accent, u.created_at, u.email, u.email_verified_at, u.status, u.profile_visibility";
+  "u.id, u.username, u.display_name, u.about, u.avatar_url, u.banner, u.accent, u.created_at, u.email, u.email_verified_at, u.status, u.profile_visibility, u.is_bot";
 
 export function userView(r: any, self = false): User {
   const u: User = {
@@ -19,6 +19,7 @@ export function userView(r: any, self = false): User {
     profile_visibility: r.profile_visibility ?? "public",
     created_at: iso(r.created_at),
   };
+  if (r.is_bot) u.official = true;
   if (self) {
     u.email = r.email ?? null;
     u.email_verified = !!r.email_verified_at;

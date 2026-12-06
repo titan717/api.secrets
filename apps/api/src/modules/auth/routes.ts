@@ -108,13 +108,16 @@ export async function authRoutes(app: FastifyInstance) {
     const display_name = str(b.display_name, "display_name", { optional: true, max: 48 }) || username;
     const email = validateEmail(b.email);
     const birthday = validateBirthday(b.birthday);
+    // Sign-up needs an explicit yes to the Terms of Service and Privacy Policy.
+    if (b.accept_tos !== true) throw badRequest("Please accept the Terms of Service and Privacy Policy to create an account.", "tos_required");
+    const tosVersion = typeof b.tos_version === "string" ? b.tos_version.slice(0, 20) : "2026-12";
     if (email && (await db.one(`SELECT 1 FROM users WHERE lower(email) = $1`, [email]))) throw conflict("That email is already in use", "email_taken");
     if (await db.one(`SELECT 1 FROM users WHERE username = $1`, [username])) throw conflict("That username is taken", "username_taken");
     const id = uuid();
     const cred = await newCredentials({ id, username, email, password });
     try {
-      await db.query(`INSERT INTO users (id, username, password_hash, supabase_id, display_name, email, birthday) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
-        id, username, cred.password_hash, cred.supabase_id, display_name, email, birthday,
+      await db.query(`INSERT INTO users (id, username, password_hash, supabase_id, display_name, email, birthday, tos_accepted_at, tos_version) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8)`, [
+        id, username, cred.password_hash, cred.supabase_id, display_name, email, birthday, tosVersion,
       ]);
     } catch (e: any) {
       await discardCredentials(cred);

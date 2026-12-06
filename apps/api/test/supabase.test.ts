@@ -106,7 +106,7 @@ afterAll(async () => {
 describe("Supabase auth", () => {
   let token = "";
   it("signs up through Supabase and keeps no password hash", async () => {
-    const r = await call("POST", "/v1/auth/signup", { username: "rhea", password: "secrets123", email: "rhea@example.com" });
+    const r = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "rhea", password: "secrets123", email: "rhea@example.com" });
     expect(r.status).toBe(201);
     token = r.body.token;
     const row = await dbRef.one(`SELECT password_hash, supabase_id FROM users WHERE username = 'rhea'`);
@@ -117,7 +117,7 @@ describe("Supabase auth", () => {
 
   it("gives the Supabase identity back when the username is taken", async () => {
     const before = users.size;
-    const r = await call("POST", "/v1/auth/signup", { username: "rhea", password: "secrets123", email: "other@example.com" });
+    const r = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "rhea", password: "secrets123", email: "other@example.com" });
     expect(r.body.error).toBe("username_taken");
     expect(users.size).toBe(before);
   });
@@ -134,7 +134,7 @@ describe("Supabase auth", () => {
   });
 
   it("accepts accounts with no email", async () => {
-    const r = await call("POST", "/v1/auth/signup", { username: "quietone", password: "secrets123" });
+    const r = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "quietone", password: "secrets123" });
     expect(r.status).toBe(201);
     expect((await call("POST", "/v1/auth/login", { identifier: "quietone", password: "secrets123" })).status).toBe(200);
   });
@@ -200,9 +200,11 @@ describe("Supabase auth", () => {
 describe("Cloud realtime over Supabase", () => {
   let a = "", b = "", aId = "", bId = "", conv = "";
   it("hands out a private topic per user", async () => {
-    const ra = await call("POST", "/v1/auth/signup", { username: "kiro", password: "secrets123" });
-    const rb = await call("POST", "/v1/auth/signup", { username: "lumi", password: "secrets123" });
+    const ra = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "kiro", password: "secrets123" });
+    const rb = await call("POST", "/v1/auth/signup", { accept_tos: true, username: "lumi", password: "secrets123" });
     a = ra.body.token; b = rb.body.token; aId = ra.body.user.id; bId = rb.body.user.id;
+    await call("POST", "/v1/friends", { user_id: bId }, a);
+    await call("POST", "/v1/friends", { user_id: aId }, b);
     const s = await call("POST", "/v1/rt/session", {}, a);
     expect(s.body.mode).toBe("supabase");
     expect(s.body.key).toBe("anon-key");
