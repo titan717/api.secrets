@@ -39,6 +39,10 @@ export async function seed(log: (m: string) => void) {
   if (dock) return;
   const dockId = uuid();
   const channels = await db.tx(async (q) => {
+    // Serverless cold starts can boot side by side: one seeds, the others see the dock and stop.
+    if (db.kind === "postgres") await q.query("SELECT pg_advisory_xact_lock(717002)");
+    const again = await q.query(`SELECT id FROM docks WHERE handle = $1`, [DEFAULT_DOCK_HANDLE]);
+    if (again.length) return null;
     await q.query(
       `INSERT INTO docks (id, name, handle, description, visibility, owner_id, invite_code) VALUES ($1, 'Secrets HQ', $2, $3, 'public', $4, $5)`,
       [dockId, DEFAULT_DOCK_HANDLE, "The official home of Secrets. Meet people, share feedback, hear what's new.", botId, token(6)],
@@ -48,6 +52,7 @@ export async function seed(log: (m: string) => void) {
     const ann = await createChannel(q, dockId, "announcements", "News from the Secrets team", botId, 1);
     return { general, ann };
   });
+  if (!channels) return;
   for (const [ch, text] of [
     [channels.general, WELCOME_GENERAL],
     [channels.ann, WELCOME_ANNOUNCEMENTS],
