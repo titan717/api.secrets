@@ -27,7 +27,7 @@
   "devDependencies": {
     "@secrets/shared": "workspace:*",
     "@types/jsonwebtoken": "^9.0.7",
-    "@types/node": "^20.17.0",
+    "@types/node": "^26.6.11",
     "@types/pg": "^8.11.10",
     "@types/ws": "^8.5.13",
     "tsup": "^8.3.5",
