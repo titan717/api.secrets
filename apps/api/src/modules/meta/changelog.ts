@@ -30,6 +30,8 @@ export const CHANGELOG: ChangelogEntry[] = [
     title: "Private by default, and Mercury at night",
     summary: "Direct messages and groups are now end-to-end encrypted. Friends come first, profiles can move, Mercury has a night theme, a new logo and a Mac app.",
     items: [
+      { kind: "new", title: "One place for you", body: "Tap your avatar (or You on a phone) for your profile card, Customize profile and banner, Day or Night, Activity, docks, Connections and settings. Home shows how much of your profile is set up, and accepting a friend request offers Say hi.", href: "/settings/profile" },
+      { kind: "new", title: "Docks inside Messages", body: "Your docks sit at the top of Messages, and the Docks tab lists every channel next to your chats, unread first.", href: "/chats?view=docks" },
       { kind: "new", title: "End-to-end encrypted chats", body: "Messages in DMs and groups are locked on your device and only open on the devices of the people in the chat. Not even Mercury can read them. Compare the safety code in chat info to be sure nobody is in the middle.", href: "/chats" },
       { kind: "new", title: "Friend requests", body: "Send a request by @username and message once they accept. Requests wait for you in Activity, where you can accept or decline them.", href: "/activity" },
       { kind: "new", title: "Night theme", body: "Settings, Appearance switches between Day, Night or your device setting. Night is an ink-violet sky with the same frosted panels.", href: "/settings/appearance" },
