@@ -19,6 +19,7 @@ delete process.env.DATABASE_URL;
 const users = new Map<string, { id: string; email: string; password: string; confirmed: boolean }>();
 const objects = new Map<string, Buffer>();
 const calls: string[] = [];
+const broadcasts: { topic: string; event: string; payload: any }[] = [];
 
 const fake = async (input: any, init: any = {}): Promise<Response> => {
   const url = new URL(String(input));
@@ -51,6 +52,10 @@ const fake = async (input: any, init: any = {}): Promise<Response> => {
     if (!u || u.password !== body.password) return json(400, { error: "invalid_grant", error_description: "Invalid login credentials" });
     return json(200, { access_token: "x", user: { id: u.id } });
   }
+  if (url.pathname === "/realtime/v1/api/broadcast") {
+    broadcasts.push(...body.messages);
+    return json(202, {});
+  }
   if (url.pathname.startsWith("/storage/v1/bucket")) return json(200, { id: "attachments" });
   const o = /^\/storage\/v1\/object\/attachments\/(.+)$/.exec(url.pathname);
   if (o) {
@@ -82,6 +87,7 @@ const call = async (method: string, url: string, body?: unknown, token?: string)
 beforeAll(async () => {
   const sb = await import("../src/lib/supabase.js");
   sb.setSupabaseFetch(fake as any);
+  (await import("../src/modules/realtime/cloud.js")).setRealtimeFetch(fake as any);
   const { initDb } = await import("../src/db/index.js");
   const { migrate } = await import("../src/db/migrations.js");
   const { seed } = await import("../src/db/seed.js");
@@ -188,5 +194,50 @@ describe("Supabase auth", () => {
     const r = await app.inject({ method: "DELETE", url: "/v1/me", payload: { password: "brand-new-9" }, headers: { authorization: `Bearer ${token}` } });
     expect(r.statusCode).toBe(200);
     expect(users.has(row.supabase_id)).toBe(false);
+  });
+});
+
+describe("Cloud realtime over Supabase", () => {
+  let a = "", b = "", aId = "", bId = "", conv = "";
+  it("hands out a private topic per user", async () => {
+    const ra = await call("POST", "/v1/auth/signup", { username: "kiro", password: "secrets123" });
+    const rb = await call("POST", "/v1/auth/signup", { username: "lumi", password: "secrets123" });
+    a = ra.body.token; b = rb.body.token; aId = ra.body.user.id; bId = rb.body.user.id;
+    const s = await call("POST", "/v1/rt/session", {}, a);
+    expect(s.body.mode).toBe("supabase");
+    expect(s.body.key).toBe("anon-key");
+    expect(s.body.topic).toMatch(/^mx:[\w-]{32}$/);
+    expect(JSON.stringify(s.body)).not.toContain("service-key");
+    const s2 = await call("POST", "/v1/rt/session", {}, b);
+    expect(s2.body.topic).not.toBe(s.body.topic);
+    expect((await call("POST", "/v1/rt/session", {})).status).toBe(401);
+    expect((await call("GET", "/health")).body.realtime).toBe("supabase");
+  });
+
+  it("sends a message over HTTP and broadcasts it to the other person", async () => {
+    const dm = await call("POST", "/v1/conversations/dm", { user_id: bId }, a);
+    conv = dm.body.conversation?.id ?? dm.body.id;
+    expect(conv).toBeTruthy();
+    const bTopic = (await call("POST", "/v1/rt/session", {}, b)).body.topic;
+    broadcasts.length = 0;
+    const r = await call("POST", "/v1/rt/frame", { t: "msg.send", conversation_id: conv, client_msg_id: "c1", device_id: "d", ciphertext: "aGk=", nonce: null }, a);
+    expect(r.status).toBe(200);
+    expect(r.body.frames[0].t).toBe("msg.ack");
+    const toB = broadcasts.filter((m) => m.topic === bTopic);
+    expect(toB.some((m) => m.payload.f.t === "msg.new")).toBe(true);
+  });
+
+  it("tracks presence with hello and bye", async () => {
+    await call("POST", "/v1/rt/hello", {}, a);
+    const h = await call("POST", "/v1/rt/hello", {}, b);
+    expect(h.body.frames[0]).toEqual({ t: "ready", user_id: bId });
+    expect(h.body.frames.find((f: any) => f.user_id === aId)?.online).toBe(true);
+    await call("POST", "/v1/rt/bye", {}, a);
+    const h2 = await call("POST", "/v1/rt/hello", {}, b);
+    expect(h2.body.frames.find((f: any) => f.user_id === aId)?.online).toBe(false);
+  });
+
+  it("rejects junk frames", async () => {
+    expect((await call("POST", "/v1/rt/frame", { nope: 1 }, a)).status).toBe(400);
   });
 });

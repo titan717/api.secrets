@@ -17,7 +17,8 @@ import { conversationRoutes } from "./modules/conversations/routes.js";
 import { messageRoutes } from "./modules/messages/routes.js";
 import { dockRoutes } from "./modules/docks/routes.js";
 import { attachmentRoutes } from "./modules/attachments/routes.js";
-import { realtimeRoutes } from "./modules/realtime/ws.js";
+import { realtimeRoutes, cloudRealtimeRoutes } from "./modules/realtime/ws.js";
+import { flushBroadcasts, cloudRealtimeOn } from "./modules/realtime/cloud.js";
 import { momentRoutes } from "./modules/moments/routes.js";
 import { noteRoutes } from "./modules/notes/routes.js";
 import { taskRoutes } from "./modules/tasks/routes.js";
@@ -57,6 +58,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(websocket, { options: { maxPayload: 256 * 1024 } });
 
   app.addHook("onSend", async (_req, reply, payload) => {
+    // Serverless: frames published while handling this request must leave before the function freezes.
+    await flushBroadcasts();
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "strict-origin-when-cross-origin");
     reply.header("x-frame-options", "DENY");
@@ -77,7 +80,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     return reply.code(500).send({ error: "internal", message: "Something went wrong" });
   });
 
-  app.get("/health", async () => ({ ok: true as const, db: db.kind, redis: redisStatus(), auth: supabaseOn() ? "supabase" : "local" }));
+  app.get("/health", async () => ({ ok: true as const, db: db.kind, redis: redisStatus(), auth: supabaseOn() ? "supabase" : "local", realtime: cloudRealtimeOn() ? "supabase" : "ws", host: process.env.VERCEL ? "vercel" : "server" }));
 
   await app.register(authRoutes);
   await app.register(userRoutes);
@@ -86,6 +89,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(dockRoutes);
   await app.register(attachmentRoutes);
   await app.register(realtimeRoutes);
+  await app.register(cloudRealtimeRoutes);
   await app.register(momentRoutes);
   await app.register(noteRoutes);
   await app.register(taskRoutes);

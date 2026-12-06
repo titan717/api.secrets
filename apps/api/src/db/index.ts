@@ -36,7 +36,8 @@ async function createPg(url: string): Promise<Db> {
   const pool = new pg.Pool({
     connectionString: url,
     ssl: isLocal ? undefined : { rejectUnauthorized: false },
-    max: Number(process.env.PG_POOL_MAX ?? 10),
+    max: Number(process.env.PG_POOL_MAX ?? (process.env.VERCEL ? 3 : 10)),
+    idleTimeoutMillis: process.env.VERCEL ? 5_000 : 30_000,
   });
   pool.on("error", (err) => console.error("[db] pool error", err));
   return withOne({

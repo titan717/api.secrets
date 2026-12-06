@@ -5,6 +5,7 @@
 import type { ServerFrame } from "@secrets/shared";
 import { config } from "../../config.js";
 import { db } from "../../db/index.js";
+import { broadcast, cloudRealtimeOn, ONLINE_WINDOW_S } from "./cloud.js";
 
 export interface Conn {
   userId: string;
@@ -73,6 +74,12 @@ export function publish(userIds: Iterable<string>, frame: ServerFrame, exceptDev
   const u = [...new Set(userIds)];
   if (!u.length) return;
   const e: Envelope = { u, f: frame, x: exceptDevice };
+  if (cloudRealtimeOn()) {
+    broadcast(u, frame, exceptDevice);
+    // Sockets on this instance (local dev with both on) still get it directly.
+    if (local.size) deliverLocal(e);
+    return;
+  }
   if (redisOn && pub) {
     pub.publish(CHANNEL, JSON.stringify(e)).catch(() => deliverLocal(e));
   } else {
@@ -123,6 +130,15 @@ export async function heartbeat() {
 }
 export async function onlineAmong(userIds: string[]): Promise<string[]> {
   if (!userIds.length) return [];
+  if (cloudRealtimeOn()) {
+    const rows = await db.query<{ id: string }>(
+      `SELECT id FROM users WHERE id = ANY($1::uuid[]) AND last_seen_at > now() - make_interval(secs => $2)`,
+      [userIds, ONLINE_WINDOW_S],
+    );
+    const on = new Set(rows.map((r) => r.id));
+    for (const u of userIds) if (local.has(u)) on.add(u);
+    return userIds.filter((u) => on.has(u));
+  }
   if (redisOn && pub) {
     try {
       const scores: (string | null)[] = await pub.zmscore(PRESENCE_KEY, ...userIds);
