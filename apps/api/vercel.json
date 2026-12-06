@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "cd ../.. && corepack enable && pnpm install --frozen-lockfile=false",
-  "buildCommand": "pnpm build",
+  "installCommand": "cd ../.. && npx -y pnpm@9.15.9 install --no-frozen-lockfile",
+  "buildCommand": "npx -y pnpm@9.15.9 run build",
   "outputDirectory": "public",
   "functions": {
     "api/index.js": { "maxDuration": 60, "includeFiles": "dist/**" }
