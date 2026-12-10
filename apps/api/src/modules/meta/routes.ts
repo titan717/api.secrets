@@ -1,3 +1,5 @@
+import { googleConfig } from "../native/routes.js";
+import { pushOn } from "../../lib/push.js";
 import type { FastifyInstance } from "fastify";
 import { flagsFromEnv } from "@secrets/shared";
 import { db } from "../../db/index.js";
@@ -17,7 +19,8 @@ export async function metaRoutes(app: FastifyInstance) {
     if (process.env.FEATURE_EXPERIMENTAL === undefined) features.experimental = true;
     return {
       features,
-      auth: { email_login: true, password_reset: true, mail: mailEnabled() },
+      auth: { email_login: true, password_reset: true, mail: mailEnabled(), google: googleConfig() },
+      push: { fcm: pushOn() },
       ai: { server_keys: { openrouter: !!config.ai.openrouterKey, gemini: !!config.ai.geminiKey } },
       changelog: { latest: CHANGELOG[0]?.id ?? null },
     };

@@ -3,6 +3,7 @@ import { db } from "../../db/index.js";
 import { badRequest, forbidden, notFound, uuid, isUuid, assertId } from "../../lib/http.js";
 import { MSG_COLS, messageViews, messageViewById } from "../../lib/views.js";
 import { publish, conversationAudience } from "../realtime/bus.js";
+import { assertNotBlocked, pushNewMessage } from "../native/service.js";
 import { notify } from "../notifications/service.js";
 import { access, memberIds } from "../conversations/service.js";
 import { sendLimit } from "../../lib/rate.js";
@@ -70,7 +71,10 @@ export async function sendMessage(
   if (!opts.system) sendLimit(senderId);
   const a = await access(conversationId, senderId, "write");
   if (!opts.system) assertCanPost(a);
-  if (!opts.system && a.conv.kind === "dm") await assertCanDm(a.conv.id, senderId);
+  if (!opts.system && a.conv.kind === "dm") {
+    await assertCanDm(a.conv.id, senderId);
+    await assertNotBlocked(a.conv.id, senderId);
+  }
   const body = opts.system ? openBody({ ciphertext: String(input.ciphertext), nonce: null }) : validateEnvelope(input);
   const clientMsgId = input.client_msg_id as string;
 
@@ -113,6 +117,15 @@ export async function sendMessage(
     ),
   ]);
   await messageNotifications(a.conv.id, senderId, audience, body.text ?? "", body.mentions).catch(() => {});
+  if (!opts.system)
+    await pushNewMessage({
+      conversationId: a.conv.id,
+      senderId,
+      recipients: audience.filter((u) => u !== senderId),
+      encrypted: String(input.ciphertext).startsWith('{"kind":"e2e"'),
+      text: body.text ?? "",
+      mentions: body.mentions ?? [],
+    }).catch(() => {});
   return { message, created: true };
 }
 

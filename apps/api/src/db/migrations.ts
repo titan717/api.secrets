@@ -411,6 +411,57 @@ CREATE TABLE IF NOT EXISTS ai_pending (
 CREATE INDEX IF NOT EXISTS ai_pending_created_idx ON ai_pending (created_at)
 `,
   },
+  {
+    id: "019_native_apps",
+    sql: `
+CREATE TABLE IF NOT EXISTS push_tokens (
+  token text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device_id text,
+  platform text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS push_tokens_user_idx ON push_tokens (user_id);
+CREATE TABLE IF NOT EXISTS chat_prefs (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  mode text NOT NULL DEFAULT 'all',
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, conversation_id)
+);
+CREATE TABLE IF NOT EXISTS user_blocks (
+  blocker_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (blocker_id, blocked_id)
+);
+CREATE INDEX IF NOT EXISTS user_blocks_blocked_idx ON user_blocks (blocked_id);
+CREATE TABLE IF NOT EXISTS reports (
+  id uuid PRIMARY KEY,
+  reporter_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_kind text NOT NULL,
+  target_id text NOT NULL,
+  reason text NOT NULL,
+  details text NOT NULL DEFAULT '',
+  status text NOT NULL DEFAULT 'open',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS bug_reports (
+  id uuid PRIMARY KEY,
+  user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  description text NOT NULL,
+  app_version text,
+  platform text,
+  os_version text,
+  device text,
+  log text NOT NULL DEFAULT '',
+  screenshot_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS attachments_owner_created_idx ON attachments (owner_id, created_at)
+`,
+  },
 ];
 
 export async function migrate(db: Db, log: (m: string) => void): Promise<void> {

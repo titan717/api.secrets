@@ -10,6 +10,7 @@ import { sbGetObject, sbPutObject, supabaseOn } from "../../lib/supabase.js";
 export async function attachmentRoutes(app: FastifyInstance) {
   app.post("/v1/attachments", { preHandler: requireAuth }, async (req, reply) => {
     if (!req.isMultipart()) throw badRequest('Send multipart/form-data with a "file" field');
+    await assertAttachmentQuota(req.auth.id);
     let file;
     try {
       file = await req.file({ limits: { fileSize: config.maxUploadBytes, files: 1 } });
@@ -70,4 +71,19 @@ export async function attachmentRoutes(app: FastifyInstance) {
       .header("content-disposition", `inline; filename="${encodeURIComponent(row.name ?? "image")}"`);
     return reply.send(data);
   });
+}
+
+/** Free plan: ATTACHMENTS_PER_HOUR uploads per user per rolling hour (default 5, 0 = unlimited). */
+async function assertAttachmentQuota(userId: string) {
+  const max = Number(process.env.ATTACHMENTS_PER_HOUR ?? 5);
+  if (!Number.isFinite(max) || max <= 0) return;
+  const rows = await db.query<{ created_at: Date }>(
+    `SELECT created_at FROM attachments WHERE owner_id = $1 AND created_at > now() - interval '1 hour' ORDER BY created_at ASC LIMIT $2`,
+    [userId, max],
+  );
+  if (rows.length < max) return;
+  const oldest = new Date(rows[0].created_at).getTime();
+  const e = new HttpError(429, "attachment_limit", `You can send ${max} attachments per hour on the free plan. Paid plans are coming.`);
+  (e as any).retryAfter = Math.max(1, Math.ceil((oldest + 3600_000 - Date.now()) / 1000));
+  throw e;
 }

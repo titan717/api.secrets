@@ -31,6 +31,7 @@ import { e2eRoutes } from "./modules/e2e/routes.js";
 import { connectionRoutes } from "./modules/connections/routes.js";
 import { metaRoutes } from "./modules/meta/routes.js";
 import { aiRoutes } from "./modules/ai/routes.js";
+import { nativeRoutes } from "./modules/native/routes.js";
 
 function findWebDist(): string | null {
   if (process.env.VERCEL) return null;
@@ -131,6 +132,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     return reply.code(204).send();
   });
   await app.register(authRoutes);
+  await app.register(nativeRoutes);
   await app.register(userRoutes);
   await app.register(conversationRoutes);
   await app.register(messageRoutes);
