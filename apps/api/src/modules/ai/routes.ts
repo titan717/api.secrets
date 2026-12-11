@@ -316,6 +316,7 @@ async function streamRun(
   const reasoning = level === "custom" ? "medium" : EFFORT_REASONING[level];
   const useSecrets = !!body.agent_mode && body.tools_enabled?.secrets !== false;
   const useWeb = !!body.agent_mode && body.tools_enabled?.web !== false;
+  const ask = new Set(Array.isArray(body.confirm_tools) ? body.confirm_tools.map(String) : []);
   const off = new Set(
     Array.isArray(body.disabled_tools) ? body.disabled_tools.map(String) : [],
   );
@@ -547,7 +548,7 @@ async function streamRun(
         continue;
       }
       const client = clientTools.get(t.name);
-      const writes = client ? !!client.writes : isWriteTool(t.name);
+      const writes = (client ? !!client.writes : isWriteTool(t.name)) || ask.has(t.name);
       send({ type: "tool_call", call_id: t.id, name: t.name, args, writes });
       if (writes && !body.auto_approve) {
         send({ type: "confirm_required", call_id: t.id, name: t.name, args });

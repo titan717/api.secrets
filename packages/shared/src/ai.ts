@@ -31,6 +31,8 @@ export interface AiChatRequest {
   tools_enabled: { github: boolean; secrets: boolean; web?: boolean };
   /** Tool names the user switched off in the Agent toolkit. */
   disabled_tools?: string[];
+  /** Tools the user set to Ask: confirm every call, even reads. */
+  confirm_tools?: string[];
   auto_approve: boolean;
   secrets_api_url?: string;
   /**
