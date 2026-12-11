@@ -28,7 +28,9 @@ export interface AiChatRequest {
   system_prompt?: string;
   messages: AiMessage[];
   agent_mode: boolean;
-  tools_enabled: { github: boolean; secrets: boolean };
+  tools_enabled: { github: boolean; secrets: boolean; web?: boolean };
+  /** Tool names the user switched off in the Agent toolkit. */
+  disabled_tools?: string[];
   auto_approve: boolean;
   secrets_api_url?: string;
   /**
